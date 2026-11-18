@@ -379,7 +379,7 @@ export default function TodoList({ date, isDemo = false }: { date?: string, isDe
               <Target className="h-4 w-4" aria-hidden="true" /> No todos yet
             </div>
           ) : (
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={reorderTodos}>
+            <DndContext id="todo-items" sensors={sensors} collisionDetection={closestCenter} onDragEnd={reorderTodos}>
               <SortableContext items={todos.map((t) => t.id)} strategy={verticalListSortingStrategy}>
                 <ul className="space-y-1">
                   {todos.map((todo) => (

@@ -754,7 +754,7 @@ export default function Dashboard() {
     if (effectiveLayout === 'column') {
       const minHeightPx = visible.length * 400;
       return (
-        <DndContext sensors={dndSensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}>
+        <DndContext id="dashboard-panels" sensors={dndSensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}>
           <SortableContext items={visible} strategy={verticalListSortingStrategy}>
             <div className="overflow-y-auto flex-1 min-h-0">
               <PanelGroup key={`col-${stableKey}`} orientation="vertical" className="p-3" style={{ height: '100%', minHeight: minHeightPx }}>
@@ -785,7 +785,7 @@ export default function Dashboard() {
     if (effectiveLayout === 'row') {
       const minPanelWidthPx = 320;
       return (
-        <DndContext sensors={dndSensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}>
+        <DndContext id="dashboard-panels" sensors={dndSensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}>
           <SortableContext items={visible} strategy={horizontalListSortingStrategy}>
             <div className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden">
               <PanelGroup
@@ -884,7 +884,7 @@ export default function Dashboard() {
     );
 
     return (
-      <DndContext sensors={dndSensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}>
+      <DndContext id="dashboard-panels" sensors={dndSensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragOver={handleDragOver} onDragEnd={handleDragEnd} onDragCancel={handleDragCancel}>
         <SortableContext items={visible} strategy={verticalListSortingStrategy}>
           {gridContent}
         </SortableContext>
