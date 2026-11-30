@@ -10,7 +10,11 @@ All notable changes to git-stuff-done are documented here.
 
 ### Changed
 
-- **Better Slack summaries in Daily Activity** — the Slack summary now searches additional pages of messages, keeps your own messages in long threads, and focuses on what you contributed plus any outcomes, decisions, and follow-ups, without crediting you for other people's work. Mentions also include the surrounding conversation and note whether you've responded. A warning appears if some Slack activity couldn't be read.
+- **Better Slack mentions in Daily Activity** — the Mentions section is now titled **Slack Mentions**, searches additional pages of messages, includes the surrounding conversation, and notes whether you've responded. A warning appears if some Slack activity couldn't be read.
+
+### Removed
+
+- **Slack summary in Daily Activity** — the summary of Slack messages you sent, and its Slack Channels allowlist in Settings, have been removed. Daily Activity no longer shows "Slack summary unavailable."
 
 ## 2026-10-14
 

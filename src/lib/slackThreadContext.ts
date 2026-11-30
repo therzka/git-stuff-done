@@ -39,7 +39,7 @@ export type MessageContextResult = {
   lines: ContextLine[];
 };
 
-/** Per-run state: dedup cache, name-resolution cache, and the shared enrichment call budget. Create one via `createEnrichmentContext()` per `fetchSlackSummary` run. */
+/** Per-run state: dedup cache, name-resolution cache, and the shared enrichment call budget. Create one via `createEnrichmentContext()` per `fetchMentionsSummary` run. */
 export type EnrichmentContext = {
   /** Maps every `channel:ts` seen so far to the thread root `ts` it belongs to. */
   resolvedTs: Map<string, string>;
@@ -98,7 +98,7 @@ export function selectThreadMessages<T>(
   return out;
 }
 
-/** Create a fresh per-run enrichment context (call once per `fetchSlackSummary` invocation). */
+/** Create a fresh per-run enrichment context (call once per `fetchMentionsSummary` invocation). */
 export function createEnrichmentContext(): EnrichmentContext {
   return {
     resolvedTs: new Map(),
