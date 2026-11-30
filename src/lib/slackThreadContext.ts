@@ -41,9 +41,9 @@ export type MessageContextResult = {
 
 /** Per-run state: dedup cache, name-resolution cache, and the shared enrichment call budget. Create one via `createEnrichmentContext()` per `fetchSlackSummary` run. */
 export type EnrichmentContext = {
-  /** Maps every message `ts` seen so far to the thread root `ts` it belongs to. */
+  /** Maps every `channel:ts` seen so far to the thread root `ts` it belongs to. */
   resolvedTs: Map<string, string>;
-  /** Maps a thread root `ts` to its already-fetched transcript, so repeat matches in the same thread skip re-fetching. */
+  /** Maps a `channel:rootTs` to its already-fetched transcript, so repeat matches in the same thread skip re-fetching. */
   resolvedGroups: Map<string, ContextLine[]>;
   /** Slack user ID -> resolved display name (or the ID itself if lookup failed). */
   names: Map<string, string>;
@@ -52,7 +52,51 @@ export type EnrichmentContext = {
 };
 
 const MAX_ENRICHMENT_CALLS = 150;
-const MAX_THREAD_MESSAGES = 20;
+const MAX_THREAD_MESSAGES = 40;
+const MAX_REPLY_PAGES = 5;
+
+/** Message timestamps are only unique within a channel, so every cache key is channel-scoped. */
+function key(channelId: string, ts: string): string {
+  return `${channelId}:${ts}`;
+}
+
+/**
+ * Choose which messages of a long thread to keep, in chronological order,
+ * with `{ omitted }` markers where messages were skipped. Always keeps the
+ * root, every message `mustKeep` selects (my own lines and the matched
+ * message — these are never dropped even if that exceeds `max`), and the
+ * message just before each of them for context; then fills the remaining
+ * room with the most recent replies.
+ */
+export function selectThreadMessages<T>(
+  sorted: T[],
+  mustKeep: (m: T) => boolean,
+  max: number,
+): Array<T | { omitted: number }> {
+  if (sorted.length <= max) return [...sorted];
+  const keep = new Set<number>([0]);
+  sorted.forEach((m, i) => {
+    if (mustKeep(m)) keep.add(i);
+  });
+  for (const i of [...keep]) {
+    if (keep.size >= max) break;
+    if (i > 0) keep.add(i - 1);
+  }
+  for (let i = sorted.length - 1; i >= 0 && keep.size < max; i--) keep.add(i);
+  const out: Array<T | { omitted: number }> = [];
+  let gap = 0;
+  sorted.forEach((m, i) => {
+    if (keep.has(i)) {
+      if (gap > 0) out.push({ omitted: gap });
+      gap = 0;
+      out.push(m);
+    } else {
+      gap++;
+    }
+  });
+  if (gap > 0) out.push({ omitted: gap });
+  return out;
+}
 
 /** Create a fresh per-run enrichment context (call once per `fetchSlackSummary` invocation). */
 export function createEnrichmentContext(): EnrichmentContext {
@@ -87,28 +131,52 @@ async function resolveUserName(ctx: EnrichmentContext, userId: string, team: str
 
 type RawSlackMessage = { user?: string; text?: string; ts?: string; thread_ts?: string };
 
-/** Call `conversations.replies` for one channel/ts pair. Returns the raw `messages` array, or `null` on failure or if the enrichment budget is exhausted. Consumes one unit of `ctx.budget`. */
+/**
+ * Call `conversations.replies` for one channel/ts pair, following cursors for
+ * long threads (up to `MAX_REPLY_PAGES`). Returns the raw `messages` array, or
+ * `null` if the first page fails or the enrichment budget is exhausted. Each
+ * page consumes one unit of `ctx.budget`; a later page failing just returns
+ * what was already read.
+ */
 async function callConversationsReplies(
   ctx: EnrichmentContext,
   team: string,
   channelId: string,
   ts: string,
 ): Promise<RawSlackMessage[] | null> {
-  if (ctx.budget <= 0) return null;
-  ctx.budget--;
-  try {
-    const { stdout } = await execFileAsync(
-      "gh",
-      ["slack", "api", "get", "conversations.replies", "-t", team, "-f", `channel=${channelId}`, "-f", `ts=${ts}`],
-      { env: { ...process.env, NO_COLOR: "1" }, maxBuffer: 5 * 1024 * 1024 },
-    );
-    const data = JSON.parse(stdout) as { ok?: boolean; messages?: RawSlackMessage[] };
-    if (!data.ok || !data.messages) return null;
-    return data.messages;
-  } catch (e) {
-    console.error("[slackThreadContext] conversations.replies failed:", e instanceof Error ? e.message : e);
-    return null;
+  const all: RawSlackMessage[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_REPLY_PAGES; page++) {
+    if (ctx.budget <= 0) return page === 0 ? null : all;
+    ctx.budget--;
+    try {
+      const args = [
+        "slack", "api", "get", "conversations.replies", "-t", team,
+        "-f", `channel=${channelId}`, "-f", `ts=${ts}`, "-f", "limit=200",
+      ];
+      if (cursor) args.push("-f", `cursor=${cursor}`);
+      const { stdout } = await execFileAsync("gh", args, {
+        env: { ...process.env, NO_COLOR: "1" },
+        maxBuffer: 10 * 1024 * 1024,
+      });
+      const data = JSON.parse(stdout) as {
+        ok?: boolean;
+        messages?: RawSlackMessage[];
+        has_more?: boolean;
+        response_metadata?: { next_cursor?: string };
+      };
+      if (!data.ok || !data.messages) return page === 0 ? null : all;
+      all.push(...data.messages);
+      cursor = data.response_metadata?.next_cursor || undefined;
+      if (!data.has_more || !cursor) break;
+    } catch (e) {
+      console.error("[slackThreadContext] conversations.replies failed:", e instanceof Error ? e.message : e);
+      return page === 0 ? null : all;
+    }
   }
+  // Every page repeats the root message; drop duplicates.
+  const seen = new Set<string>();
+  return all.filter((m) => (m.ts ? !seen.has(m.ts) && !!seen.add(m.ts) : true));
 }
 
 /** Call `conversations.history` for one channel, bounded before (`latest`) or after (`oldest`) a given `ts`. Returns the raw `messages` array, or `null` on failure or if the budget is exhausted. Consumes one unit of `ctx.budget`. */
@@ -158,31 +226,39 @@ async function toContextLines(
   return lines;
 }
 
-/** Cap a resolved thread to `MAX_THREAD_MESSAGES` (root + most recent replies), resolve names, and populate the dedup cache for every message `ts` it contains so later matches in the same thread are skipped. */
+/**
+ * Cap a resolved thread to `MAX_THREAD_MESSAGES` without ever dropping my own
+ * messages or the matched one (see `selectThreadMessages`), resolve names, and
+ * populate the dedup cache for every message it contains so later matches in
+ * the same thread are skipped.
+ */
 async function finalizeThread(
   ctx: EnrichmentContext,
   raw: RawSlackMessage[],
+  channelId: string,
   rootTs: string,
+  matchedTs: string,
   team: string,
   myUserId: string,
 ): Promise<MessageContextResult> {
   const sorted = [...raw].sort((a, b) => parseFloat(a.ts ?? "0") - parseFloat(b.ts ?? "0"));
-  let capped = sorted;
-  let omitted = 0;
-  if (sorted.length > MAX_THREAD_MESSAGES && sorted.length > 0) {
-    const root = sorted[0];
-    const recent = sorted.slice(-(MAX_THREAD_MESSAGES - 1));
-    capped = [root, ...recent];
-    omitted = sorted.length - capped.length;
-  }
-  const lines = await toContextLines(ctx, capped, team, myUserId);
-  if (omitted > 0) {
-    lines.splice(1, 0, { author: "", text: `…(${omitted} earlier replies omitted)…`, ts: rootTs, isMe: false });
+  const selected = selectThreadMessages(
+    sorted,
+    (m) => m.user === myUserId || m.ts === matchedTs,
+    MAX_THREAD_MESSAGES,
+  );
+  const lines: ContextLine[] = [];
+  for (const item of selected) {
+    if ("omitted" in item) {
+      lines.push({ author: "", text: `…(${item.omitted} replies omitted)…`, ts: "", isMe: false });
+    } else {
+      lines.push(...(await toContextLines(ctx, [item], team, myUserId)));
+    }
   }
   for (const m of sorted) {
-    if (m.ts) ctx.resolvedTs.set(m.ts, rootTs);
+    if (m.ts) ctx.resolvedTs.set(key(channelId, m.ts), rootTs);
   }
-  ctx.resolvedGroups.set(rootTs, lines);
+  ctx.resolvedGroups.set(key(channelId, rootTs), lines);
   return { threadRootTs: rootTs, isNewGroup: true, lines };
 }
 
@@ -207,17 +283,17 @@ export async function getMessageContext(
   ts: string,
   myUserId: string,
 ): Promise<MessageContextResult | null> {
-  const knownRoot = ctx.resolvedTs.get(ts);
+  const knownRoot = ctx.resolvedTs.get(key(channelId, ts));
   if (knownRoot) {
-    return { threadRootTs: knownRoot, isNewGroup: false, lines: ctx.resolvedGroups.get(knownRoot) ?? [] };
+    return { threadRootTs: knownRoot, isNewGroup: false, lines: ctx.resolvedGroups.get(key(channelId, knownRoot)) ?? [] };
   }
 
   const detected = await callConversationsReplies(ctx, team, channelId, ts);
   if (detected === null) return null;
 
-  if (detected.length > 1) {
+  if (detected.length > 1 || (detected[0]?.ts === ts && detected[0]?.thread_ts === ts)) {
     // `ts` was itself the thread root — this response IS the full thread already.
-    return finalizeThread(ctx, detected, ts, team, myUserId);
+    return finalizeThread(ctx, detected, channelId, ts, ts, team, myUserId);
   }
 
   const single = detected[0];
@@ -232,8 +308,8 @@ export async function getMessageContext(
     if (before === null || after === null) return null;
     const raw = [...before, ...(single ? [single] : []), ...after];
     const lines = await toContextLines(ctx, raw, team, myUserId);
-    ctx.resolvedTs.set(ts, ts);
-    ctx.resolvedGroups.set(ts, lines);
+    ctx.resolvedTs.set(key(channelId, ts), ts);
+    ctx.resolvedGroups.set(key(channelId, ts), lines);
     return { threadRootTs: ts, isNewGroup: true, lines };
   }
 
@@ -241,5 +317,5 @@ export async function getMessageContext(
   // whole thread from its actual root.
   const full = await callConversationsReplies(ctx, team, channelId, threadTs);
   if (full === null) return null;
-  return finalizeThread(ctx, full, threadTs, team, myUserId);
+  return finalizeThread(ctx, full, channelId, threadTs, ts, team, myUserId);
 }

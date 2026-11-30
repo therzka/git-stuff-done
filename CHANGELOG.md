@@ -2,6 +2,16 @@
 
 All notable changes to git-stuff-done are documented here.
 
+## 2026-11-30
+
+### Added
+
+- **Meetings in Daily Activity** — the end-of-day log now lists the meetings you accepted or organized (title, time, and a link to the calendar event), with whether a Teams recording is available. If you're not signed in to WorkIQ yet, a browser window opens to sign you in.
+
+### Changed
+
+- **Better Slack summaries in Daily Activity** — the Slack summary now reads all of the day's messages instead of just the first 100, keeps your own messages in long threads, and focuses on what you contributed plus any outcomes, decisions, and follow-ups, without crediting you for other people's work. Mentions also include the surrounding conversation and note whether you've responded. A warning appears if some Slack activity couldn't be read.
+
 ## 2026-07-30
 
 ### Added
