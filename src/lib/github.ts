@@ -1,7 +1,19 @@
-import { COPILOT_AGENT_LOGIN, GITHUB_ORG, isCopilotLogin } from "./constants";
+import { COPILOT_AGENT_LOGIN, getGitHubOrgs, isCopilotLogin } from "./constants";
 import { Octokit } from "@octokit/rest";
 import { execFileSync } from "child_process";
 import { readConfig } from "./files";
+
+function orgSearchQuery(): string {
+  const orgs = getGitHubOrgs();
+  if (orgs.length === 0) throw new Error("No GitHub organizations configured");
+  return orgs.map((org) => `org:${org}`).join(" ");
+}
+
+function isIgnoredRepo(fullName: string, ignoredRepos: string[]): boolean {
+  const normalized = fullName.toLowerCase();
+  const name = normalized.split("/").pop();
+  return ignoredRepos.some((repo) => repo.toLowerCase() === normalized || repo.toLowerCase() === name);
+}
 
 // --- Token retrieval (cached per process) ---
 
@@ -158,8 +170,8 @@ export async function extractGitHubUrls(markdown: string): Promise<string[]> {
     const parsed = parseGitHubUrl(url);
     return (
       parsed &&
-      parsed.owner === GITHUB_ORG &&
-      !config.ignoredRepos.includes(parsed.repo)
+      getGitHubOrgs().includes(parsed.owner.toLowerCase()) &&
+      !isIgnoredRepo(`${parsed.owner}/${parsed.repo}`, config.ignoredRepos)
     );
   });
 }
@@ -193,7 +205,8 @@ export async function fetchMyPRs(): Promise<MyPullRequest[]> {
   const config = await readConfig();
   const { data: userData } = await octokit.users.getAuthenticated();
   const user = userData.login;
-  console.log("[github] fetchMyPRs: User =", user, "Org =", GITHUB_ORG);
+  const orgQuery = orgSearchQuery();
+  console.log("[github] fetchMyPRs: User =", user, "Orgs =", getGitHubOrgs());
 
   // Fetch PRs authored by and assigned to the user (two queries, deduplicated).
   // Run sequentially: GitHub's Search API silently returns 0 results when hit
@@ -201,7 +214,7 @@ export async function fetchMyPRs(): Promise<MyPullRequest[]> {
   // GitHub Search incidents that yield spurious empty responses.
   const authoredRes = await searchWithRetryOnZero("fetchMyPRs authored", () =>
     octokit.search.issuesAndPullRequests({
-      q: `is:pr is:open author:${user} org:${GITHUB_ORG}`,
+      q: `is:pr is:open author:${user} ${orgQuery}`,
       sort: "updated",
       order: "desc",
       per_page: 30,
@@ -209,7 +222,7 @@ export async function fetchMyPRs(): Promise<MyPullRequest[]> {
   );
   const assignedRes = await searchWithRetryOnZero("fetchMyPRs assigned", () =>
     octokit.search.issuesAndPullRequests({
-      q: `is:pr is:open assignee:${user} org:${GITHUB_ORG}`,
+      q: `is:pr is:open assignee:${user} ${orgQuery}`,
       sort: "updated",
       order: "desc",
       per_page: 30,
@@ -236,87 +249,59 @@ export async function fetchMyPRs(): Promise<MyPullRequest[]> {
     )
     .slice(0, 30);
 
-  const prs = await Promise.all(
-    allItems
-      .filter((item) => {
-        const repo = item.repository_url.split("/").pop() ?? "";
-        return !config.ignoredRepos.includes(repo);
-      })
-      .map(async (item) => {
-        const urlParts = item.repository_url.split("/");
-        const owner = urlParts[urlParts.length - 2];
-        const repo = urlParts[urlParts.length - 1];
-        let additions = 0,
-          deletions = 0,
-          draft = false,
-          branchName = "";
-        try {
-          const { data: pr } = await octokit.pulls.get({
-            owner,
-            repo,
-            pull_number: item.number,
-          });
-          additions = pr.additions;
-          deletions = pr.deletions;
-          draft = pr.draft ?? false;
-          branchName = pr.head?.ref ?? "";
-        } catch {
-          /* ignore */
-        }
-        return {
-          id: item.id,
-          number: item.number,
-          title: item.title,
-          url: item.html_url,
-          repoFullName: `${owner}/${repo}`,
-          state: item.state,
-          draft,
-          createdAt: item.created_at,
-          updatedAt: item.updated_at,
-          additions,
-          deletions,
-          reviewDecision: null as string | null,
-          ciStatus: null as MyPullRequest["ciStatus"],
-          unresolvedThreads: 0,
-          mergeQueueState: null as MyPullRequest["mergeQueueState"],
-          authorLogin: item.user?.login ?? "",
-          isAssignee: item.assignees?.some((a) => a.login === user) ?? false,
-          branchName,
-        };
-      }),
-  );
+  const prs: MyPullRequest[] = allItems
+    .filter((item) => {
+      const fullName = item.repository_url.split("/").slice(-2).join("/");
+      return !isIgnoredRepo(fullName, config.ignoredRepos);
+    })
+    .map((item) => ({
+      id: item.id,
+      number: item.number,
+      title: item.title,
+      url: item.html_url,
+      repoFullName: item.repository_url.split("/").slice(-2).join("/"),
+      state: item.state,
+      draft: item.draft ?? false,
+      createdAt: item.created_at,
+      updatedAt: item.updated_at,
+      additions: 0,
+      deletions: 0,
+      reviewDecision: null,
+      ciStatus: null,
+      unresolvedThreads: 0,
+      mergeQueueState: null,
+      authorLogin: item.user?.login ?? "",
+      isAssignee: item.assignees?.some((a) => a.login === user) ?? false,
+      branchName: "",
+    }));
 
-  // Batch-fetch merge queue status via GraphQL
-  try {
-    const grouped = new Map<
-      string,
-      { owner: string; repo: string; numbers: number[] }
-    >();
-    for (const pr of prs) {
-      const key = pr.repoFullName;
-      if (!grouped.has(key)) {
-        const [owner, repo] = key.split("/");
-        grouped.set(key, { owner, repo, numbers: [] });
-      }
-      grouped.get(key)!.numbers.push(pr.number);
-    }
-
-    // Build a single GraphQL query with aliased fields
-    const fragments: string[] = [];
-    const prKeyMap: string[] = []; // maps alias → "owner/repo#number"
-    let idx = 0;
-    for (const [, { owner, repo, numbers }] of grouped) {
-      for (const num of numbers) {
-        const alias = `pr${idx}`;
-        fragments.push(
-          `${alias}: repository(owner: "${owner}", name: "${repo}") { pullRequest(number: ${num}) { number isInMergeQueue mergeQueueEntry { position state } reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { conclusion isRequired(pullRequestNumber: ${num}) } ... on StatusContext { state isRequired(pullRequestNumber: ${num}) } } } } } } } reviewThreads(first: 100) { nodes { isResolved isOutdated comments(first: 100) { nodes { author { login } } } } } } }`,
-        );
-        prKeyMap.push(`${owner}/${repo}#${num}`);
-        idx++;
-      }
-    }
-
-    if (fragments.length > 0) {
+  // Sequential batches bound both concurrency and the nested review-thread query cost.
+  const batchSize = 5;
+  for (let offset = 0; offset < prs.length; offset += batchSize) {
+    const batch = prs.slice(offset, offset + batchSize);
+    try {
+      const fragments = batch.map((pr, index) => {
+        const [owner, repo] = pr.repoFullName.split("/");
+        const num = pr.number;
+        return `pr${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) {
+          pullRequest(number: ${num}) {
+            additions deletions isDraft headRefName isInMergeQueue
+            mergeQueueEntry { state }
+            reviewDecision
+            commits(last: 1) { nodes { commit { statusCheckRollup {
+              contexts(first: 100) { nodes {
+                __typename
+                ... on CheckRun { conclusion isRequired(pullRequestNumber: ${num}) }
+                ... on StatusContext { state isRequired(pullRequestNumber: ${num}) }
+              } }
+            } } } }
+            reviewThreads(first: 100) { nodes {
+              isResolved isOutdated
+              comments(first: 100) { nodes { author { login } } }
+            } }
+          }
+        }`;
+      });
       const query = `query { ${fragments.join("\n")} }`;
       type CheckContext = {
         __typename: "CheckRun" | "StatusContext";
@@ -331,9 +316,12 @@ export async function fetchMyPRs(): Promise<MyPullRequest[]> {
       };
       type GraphQLPR = {
         pullRequest: {
-          number: number;
+          additions: number;
+          deletions: number;
+          isDraft: boolean;
+          headRefName: string;
           isInMergeQueue: boolean;
-          mergeQueueEntry: { position: number; state: string } | null;
+          mergeQueueEntry: { state: string } | null;
           reviewDecision: string | null;
           commits: {
             nodes: {
@@ -345,22 +333,20 @@ export async function fetchMyPRs(): Promise<MyPullRequest[]> {
             }[];
           };
           reviewThreads: { nodes: ReviewThread[] };
-        };
+        } | null;
       };
-      const result = await octokit.graphql<Record<string, GraphQLPR>>(query);
+      const result = await octokit.graphql<Record<string, GraphQLPR | null>>(query);
 
-      // Build lookup map from GraphQL results
-      const graphqlData = new Map<string, GraphQLPR["pullRequest"]>();
-      for (let i = 0; i < prKeyMap.length; i++) {
-        const data = result[`pr${i}`];
-        if (data?.pullRequest) {
-          graphqlData.set(prKeyMap[i], data.pullRequest);
+      for (const [index, pr] of batch.entries()) {
+        const gql = result[`pr${index}`]?.pullRequest;
+        if (!gql) {
+          console.warn(`[github] fetchMyPRs: details unavailable for ${pr.repoFullName}#${pr.number}`);
+          continue;
         }
-      }
-
-      for (const pr of prs) {
-        const gql = graphqlData.get(`${pr.repoFullName}#${pr.number}`);
-        if (!gql) continue;
+        pr.additions = gql.additions;
+        pr.deletions = gql.deletions;
+        pr.draft = gql.isDraft;
+        pr.branchName = gql.headRefName;
 
         if (gql.mergeQueueEntry) {
           const mqState = gql.mergeQueueEntry.state;
@@ -432,9 +418,9 @@ export async function fetchMyPRs(): Promise<MyPullRequest[]> {
           return lastHumanComment.author?.login !== user;
         }).length;
       }
+    } catch (err) {
+      console.error(`[github] fetchMyPRs: GraphQL batch ${offset / batchSize + 1} failed:`, err);
     }
-  } catch (err) {
-    console.error("[github] fetchMyPRs: GraphQL enrichment failed:", err);
   }
 
   return prs;
@@ -471,11 +457,11 @@ export async function fetchMyIssues(): Promise<MyIssue[]> {
   const config = await readConfig();
   const { data: userData } = await octokit.users.getAuthenticated();
   const user = userData.login;
-  console.log("[github] fetchMyIssues: User =", user, "Org =", GITHUB_ORG);
+  console.log("[github] fetchMyIssues: User =", user, "Orgs =", getGitHubOrgs());
 
   const res = await searchWithRetryOnZero("fetchMyIssues", () =>
     octokit.search.issuesAndPullRequests({
-      q: `is:issue is:open assignee:${user} org:${GITHUB_ORG}`,
+      q: `is:issue is:open assignee:${user} ${orgSearchQuery()}`,
       sort: "updated",
       order: "desc",
       per_page: 30,
@@ -485,8 +471,8 @@ export async function fetchMyIssues(): Promise<MyIssue[]> {
 
   const issues: MyIssue[] = res.data.items
     .filter((item) => {
-      const repo = item.repository_url.split("/").pop() ?? "";
-      return !config.ignoredRepos.includes(repo);
+      const fullName = item.repository_url.split("/").slice(-2).join("/");
+      return !isIgnoredRepo(fullName, config.ignoredRepos);
     })
     .map((item) => {
       const urlParts = item.repository_url.split("/");
@@ -632,8 +618,8 @@ export async function fetchNotifications(options?: {
   );
 
   const filtered = data
-    .filter((n) => n.repository.owner.login === GITHUB_ORG)
-    .filter((n) => !config.ignoredRepos.includes(n.repository.name))
+    .filter((n) => getGitHubOrgs().includes(n.repository.owner.login.toLowerCase()))
+    .filter((n) => !isIgnoredRepo(n.repository.full_name, config.ignoredRepos))
     .filter(
       (n) => n.subject.type === "Issue" || n.subject.type === "PullRequest",
     )
@@ -697,33 +683,36 @@ export async function fetchOrgRepos(opts?: {
   const perPage = opts?.perPage ?? 30;
   const query = opts?.query?.trim();
 
-  if (query) {
+  const orgs = getGitHubOrgs();
+  const orgQuery = orgSearchQuery();
+
+  if (query || orgs.length > 1) {
     // Strip org prefix if user types "org/repo-name"
-    const searchTerm = query.includes("/") ? query.split("/").pop()! : query;
+    const searchTerm = query?.includes("/") ? query.split("/").pop() : query;
 
     // Use search API for type-ahead
     const { data } = await octokit.search.repos({
-      q: `${searchTerm} org:${GITHUB_ORG}`,
+      q: [searchTerm, orgQuery].filter(Boolean).join(" "),
       sort: "updated",
       order: "desc",
       per_page: perPage,
       page,
     });
     const repos = data.items
-      .filter((r) => !config.ignoredRepos.includes(r.name))
+      .filter((r) => !isIgnoredRepo(r.full_name, config.ignoredRepos))
       .map((r) => ({ name: r.name, fullName: r.full_name }));
     return { repos, hasMore: data.total_count > page * perPage };
   }
 
   const { data } = await octokit.repos.listForOrg({
-    org: GITHUB_ORG,
+    org: orgs[0],
     sort: "pushed",
     direction: "desc",
     per_page: perPage,
     page,
   });
   const repos = data
-    .filter((r) => !config.ignoredRepos.includes(r.name))
+    .filter((r) => !isIgnoredRepo(r.full_name, config.ignoredRepos))
     .map((r) => ({ name: r.name, fullName: r.full_name }));
   return { repos, hasMore: data.length === perPage };
 }
@@ -971,11 +960,6 @@ function isPullRequestReviewCommentEvent(
   return event.type === "PullRequestReviewCommentEvent";
 }
 
-/** Split a comma-separated GITHUB_ORG into trimmed, non-empty org names. */
-function orgList(): string[] {
-  return GITHUB_ORG.split(",").map((o) => o.trim()).filter(Boolean);
-}
-
 /** UTC offset (in minutes to ADD to UTC to get local time) for `timeZone` at a given instant. */
 function tzOffsetMinutes(atUtcMs: number, timeZone: string): number {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" }).formatToParts(
@@ -1013,11 +997,11 @@ export async function fetchGitHubActivity(date: string): Promise<GitHubActivity>
   const config = await readConfig();
   const { data: userData } = await octokit.users.getAuthenticated();
   const user = userData.login;
-  const orgs = new Set(orgList());
+  const orgs = new Set(getGitHubOrgs());
   const { startMs, endMs } = utcBoundsForLocalDay(date);
-  const inConfiguredOrg = (repoFullName: string) => orgs.has(repoFullName.split("/")[0] ?? "");
+  const inConfiguredOrg = (repoFullName: string) => orgs.has(repoFullName.split("/")[0]?.toLowerCase() ?? "");
   const ignored = (repoFullName: string) =>
-    config.ignoredRepos.includes(repoFullName.split("/").pop() ?? "");
+    isIgnoredRepo(repoFullName, config.ignoredRepos);
   const truncateBody = (text: string | null | undefined) => {
     const normalized = (text ?? "").replace(/\s+/g, " ").trim();
     return normalized.length > 150 ? `${normalized.slice(0, 150)}…` : normalized;

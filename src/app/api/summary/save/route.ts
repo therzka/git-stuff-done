@@ -21,7 +21,7 @@ export async function POST(req: Request) {
     // We pass a specific message for the commit
     const commitRes = commitWorkLog(`docs(summary): add ${savedFilename}`);
 
-    return NextResponse.json({ success: true, path: savedFilename, committed: commitRes.committed });
+    return NextResponse.json({ success: true, path: savedFilename, ...commitRes });
   } catch (error) {
     console.error('Failed to save summary:', error);
     return NextResponse.json({ error: 'Failed to save summary' }, { status: 500 });

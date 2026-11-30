@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getOctokit } from "@/lib/github";
-import { GITHUB_ORG } from "@/lib/constants";
+import { getGitHubOrgs } from "@/lib/constants";
 
 type CachedMember = {
   login: string;
@@ -38,11 +38,10 @@ function getOrgCache(org: string): OrgCache {
   return entry;
 }
 
-/** Start a background fetch if the cache is stale. Non-blocking. */
-function ensureFresh(org: string): void {
+function ensureFresh(org: string): Promise<CachedMember[]> {
   const entry = getOrgCache(org);
-  if (entry.loading) return; // already fetching
-  if (entry.members.length && Date.now() - entry.fetchedAt < CACHE_TTL_MS) return; // still fresh
+  if (entry.loading) return entry.loading;
+  if (entry.fetchedAt && Date.now() - entry.fetchedAt < CACHE_TTL_MS) return Promise.resolve(entry.members);
 
   entry.loading = loadAllMembers(org)
     .then((members) => {
@@ -51,47 +50,51 @@ function ensureFresh(org: string): void {
       return members;
     })
     .finally(() => { entry.loading = null; });
+  return entry.loading;
 }
 
 export async function GET(request: NextRequest) {
   const query = (request.nextUrl.searchParams.get("q") ?? "").trim().toLowerCase();
-  const org = request.nextUrl.searchParams.get("org") || GITHUB_ORG;
+  const orgs = getGitHubOrgs(request.nextUrl.searchParams.get("org") ?? undefined);
   const preload = request.nextUrl.searchParams.has("preload");
 
-  if (!org) {
+  if (orgs.length === 0) {
     return NextResponse.json({ error: "No org configured" }, { status: 400 });
   }
 
-  const entry = getOrgCache(org);
-
   // Preload: kick off fetch and return immediately
   if (preload) {
-    ensureFresh(org);
-    const status = entry.members.length ? "ready" : "loading";
-    return NextResponse.json({ status, count: entry.members.length });
+    void Promise.all(orgs.map(ensureFresh)).catch((error) => console.error("[org-members] Preload failed:", error));
+    const entries = orgs.map(getOrgCache);
+    const status = entries.every((entry) => entry.fetchedAt > 0) ? "ready" : "loading";
+    return NextResponse.json({ status, count: entries.reduce((sum, entry) => sum + entry.members.length, 0) });
   }
 
-  // If cache is empty, we must wait for the first load
-  if (!entry.members.length) {
-    if (!entry.loading) ensureFresh(org);
-    if (entry.loading) await entry.loading;
-  } else {
-    // Refresh in background if stale — return current data immediately
-    ensureFresh(org);
-  }
-
-  if (!query) {
-    return NextResponse.json({ members: [] });
-  }
-
-  const filtered = entry.members
-    .filter((m) => m.login.toLowerCase().includes(query))
-    .slice(0, 20)
-    .map((m) => ({
-      login: m.login,
-      avatarUrl: m.avatarUrl,
-      profileUrl: `https://github.com/${m.login}`,
+  try {
+    const groups = await Promise.all(orgs.map(async (org) => {
+      const entry = getOrgCache(org);
+      if (!entry.fetchedAt) {
+        await ensureFresh(org);
+      } else {
+        void ensureFresh(org).catch((error) => console.error(`[org-members] Refresh failed for ${org}:`, error));
+      }
+      return entry.members;
     }));
 
-  return NextResponse.json({ members: filtered });
+    if (!query) return NextResponse.json({ members: [] });
+    const members = new Map(groups.flat().map((member) => [member.login.toLowerCase(), member]));
+    const filtered = [...members.values()]
+      .filter((m) => m.login.toLowerCase().includes(query))
+      .slice(0, 20)
+      .map((m) => ({
+        login: m.login,
+        avatarUrl: m.avatarUrl,
+        profileUrl: `https://github.com/${m.login}`,
+      }));
+
+    return NextResponse.json({ members: filtered });
+  } catch (error) {
+    console.error("[org-members] Failed to load members:", error);
+    return NextResponse.json({ error: "Failed to load organization members" }, { status: 500 });
+  }
 }

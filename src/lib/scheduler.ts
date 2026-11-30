@@ -123,10 +123,12 @@ function tick(): void {
 
   try {
     const result = commitWorkLog();
-    if (result.committed) {
+    if (!result.pushed) {
+      console.error(`Scheduler: push failed (will retry next hour): ${result.pushError}`);
+    } else if (result.committed) {
       console.log(`Scheduler: committed work log — ${result.message}`);
     } else {
-      console.log(`Scheduler: nothing to commit`);
+      console.log(`Scheduler: no new changes; push completed`);
     }
   } catch (err) {
     console.error("Scheduler: commit failed", err);

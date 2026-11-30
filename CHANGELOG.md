@@ -2,6 +2,17 @@
 
 All notable changes to git-stuff-done are documented here.
 
+## 2026-10-14
+
+### Fixed
+
+- Automatic and manual work-log commits no longer include unrelated staged code. Push failures are reported without losing local commits, and pending pushes can be retried without making another edit.
+- Comma-separated GitHub organizations now work consistently across PRs, issues, notifications, link titles, repository selection, member autocomplete, and daily activity. Ignored repositories can be scoped to one organization while existing name-only exclusions still apply across organizations.
+
+### Changed
+
+- PR refreshes fetch details in smaller sequential batches, reducing request fan-out while keeping successful results if another batch fails.
+
 ## 2026-07-30
 
 ### Added

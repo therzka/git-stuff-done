@@ -338,6 +338,7 @@ export default function AiModal({ isOpen, onClose, defaultDate, isDemo = false }
 
     setSaving(true);
     setSummaryError(null);
+    setSaveMessage(null);
 
     try {
       const filename = `${endDate}-${slug}.md`;
@@ -351,8 +352,12 @@ export default function AiModal({ isOpen, onClose, defaultDate, isDemo = false }
       if (!res.ok) throw new Error('Failed to save summary');
 
       const data = await res.json();
+      if (!data.pushed) {
+        setSummaryError(`Saved locally to summaries/${data.path ?? filename}, but push failed: ${data.pushError || 'Retry Commit & Push.'}`);
+        return;
+      }
       const msg = data.committed ? 'Saved and committed!' : 'Saved to disk.';
-      setSaveMessage(`${msg} summaries/${filename}`);
+      setSaveMessage(`${msg} summaries/${data.path ?? filename}`);
     } catch {
       setSummaryError('Failed to save summary to repository.');
     } finally {

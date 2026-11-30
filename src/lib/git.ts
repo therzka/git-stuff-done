@@ -1,45 +1,53 @@
 import { execFileSync } from "child_process";
 import { getTodayDate, getDataRoot } from "./files";
 
+export type CommitResult = {
+  committed: boolean;
+  pushed: boolean;
+  message: string;
+  pushError?: string;
+};
+
 export function commitWorkLog(
   message?: string,
-): { committed: boolean; message: string } {
+): CommitResult {
   const cwd = getDataRoot();
-
-  // Stage logs/, summaries/ and data/ directories individually to avoid partial failure
   const dirs = ["logs", "data", "summaries", "attachments"];
   for (const dir of dirs) {
-    try {
-      execFileSync("git", ["add", dir], { cwd });
-    } catch {
-      // Ignore if directory doesn't exist or is empty
+    const files = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", dir], {
+      cwd, encoding: "utf-8",
+    });
+    if (files.length > 0) {
+      execFileSync("git", ["add", "--all", "--", dir], { cwd });
     }
   }
 
-  // Check if there is anything staged to commit
-  const status = execFileSync("git", ["diff", "--cached", "--name-only"], {
-    cwd,
-    encoding: "utf-8",
-  }).trim();
-
-  if (!status) {
-    return { committed: false, message: "Nothing to commit" };
-  }
+  const changedDirs = dirs.filter((dir) =>
+    execFileSync("git", ["diff", "--cached", "--name-only", "--", dir], {
+      cwd, encoding: "utf-8",
+    }).length > 0,
+  );
 
   const now = new Date();
   const timestamp = now.toISOString().slice(0, 16).replace("T", " ");
   const commitMessage = message ?? `Update work log ${timestamp}`;
+  const committed = changedDirs.length > 0;
 
-  execFileSync("git", ["commit", "-m", commitMessage], { cwd });
-
-  // Push to remote if configured
-  try {
-    execFileSync("git", ["push"], { cwd });
-  } catch {
-    // Push may fail if no remote is set; commit still succeeded
+  if (committed) {
+    // --only commits these working-tree paths while preserving the rest of the index.
+    execFileSync("git", ["commit", "--only", "-m", commitMessage, "--", ...changedDirs], { cwd });
   }
 
-  return { committed: true, message: commitMessage };
+  const result = { committed, message: committed ? commitMessage : "Nothing to commit" };
+  // Retry earlier unpushed commits even when this run has no new data changes.
+  try {
+    execFileSync("git", ["push"], { cwd, timeout: 60_000 });
+    return { ...result, pushed: true };
+  } catch (error) {
+    const pushError = error instanceof Error ? error.message : String(error);
+    console.error("[git] Push failed; local commits are preserved:", pushError);
+    return { ...result, pushed: false, pushError };
+  }
 }
 
 export function isNewDay(lastDate: string): boolean {

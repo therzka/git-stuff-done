@@ -193,15 +193,20 @@ export default function SummariesModal({
       files.find((f) => f.name === selectedFile)?.label ?? selectedFile;
     if (!confirm(`Delete "${label}"?`)) return;
 
+    setError(null);
     try {
       const res = await fetch(
         `/api/summaries/${encodeURIComponent(selectedFile)}`,
         { method: "DELETE" }
       );
       if (!res.ok) throw new Error("Failed to delete summary");
+      const data = await res.json();
       setFiles((prev) => prev.filter((f) => f.name !== selectedFile));
       setSelectedFile(null);
       setContent(null);
+      if (!data.pushed) {
+        setError(`Deleted locally, but push failed: ${data.pushError || 'Retry Commit & Push.'}`);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to delete summary");
     }

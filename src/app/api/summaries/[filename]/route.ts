@@ -38,5 +38,5 @@ export async function DELETE(
   }
 
   const commitRes = commitWorkLog(`docs(summary): remove ${filename}`);
-  return NextResponse.json({ success: true, committed: commitRes.committed });
+  return NextResponse.json({ success: true, ...commitRes });
 }
