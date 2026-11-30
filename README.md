@@ -18,7 +18,7 @@
 - **🤖 Agent Sessions** — Browse recent Copilot Cloud Agent sessions with summaries and PR/commit links.
 - **📝 Scratchpad** — Persistent free-form markdown editor that lives across all days, with a built-in linkify action for turning bare GitHub and Slack links into richer markdown links.
 - **🚀 Auto-commit & Push** — Hourly auto-commit of your logs, summaries, attachments, and app data without including unrelated staged code. Failed pushes preserve local commits and are retried hourly or with **Commit & Push**; manual commit and summary actions show push errors rather than reporting success.
-- **📊 Daily Activity** — Auto-generated end-of-day log appended to your work log: a factual list of all your GitHub activity that day (issues/PRs opened, closed, and merged; PR reviews given; comments on issues and PRs; commits pushed — including Copilot agent PRs), a `### Meetings` list of the meetings you accepted or organized that day (via the WorkIQ MCP server, with whether a Teams recording exists), and a `### Slack Mentions` section summarizing Slack messages where others `@mention` you across **every** channel and DM (bot-authored mentions are filtered out). Each mention includes the real surrounding conversation, notes whether you've already responded, and warns when Slack returned more results than could be read. Any GitHub PR/issue links mentioned in Slack are linkified using the same convention as elsewhere in the app. Runs automatically each evening and on demand via the **Daily activity** button. A standalone copy is also saved to `summaries/` later each evening.
+- **📊 Daily Activity** — Auto-generated end-of-day log appended to your work log: a factual list of all your GitHub activity that day (issues/PRs opened, closed, and merged; PR reviews given; comments on issues and PRs; commits pushed — including Copilot agent PRs), a `### Meetings` list of the meetings you accepted or organized that day (via the WorkIQ MCP server, with whether a Teams recording exists), and a `### Slack Mentions` section summarizing Slack messages where others `@mention` you in your selected channels and DMs (bot-authored mentions are filtered out). Each mention includes the real surrounding conversation, notes whether you've already responded, and warns when Slack returned more results than could be read. Any GitHub PR/issue links mentioned in Slack are linkified using the same convention as elsewhere in the app. Runs automatically each evening and on demand via the **Daily activity** button. A standalone copy is also saved to `summaries/` later each evening.
 
 
 ## Prerequisites
@@ -28,7 +28,7 @@
 - **GitHub Personal Access Token** with Issues, PRs, Notifications, Actions, and Contents scopes (write access required for Copilot agent assignment)
 - **GitHub CLI** (`gh`) — optional fallback for GitHub API access
 - **WorkIQ** — optional, enables the Daily Activity Meetings section. Install the WorkIQ plugin for Copilot CLI. The first run opens a browser window to sign in to WorkIQ, which usually finishes on its own via single sign-on. Set `DAILY_ACTIVITY_MEETINGS=off` to disable meetings.
-- **gh-slack extension** — optional, enables Slack thread viewing and the Daily Activity Slack summary: `gh extension install https://github.com/rneatherway/gh-slack`, then run `eval $(gh-slack auth -t <your-slack-team>)` once to authenticate.
+- **gh-slack extension** — optional, enables Slack thread viewing and Daily Activity Slack mentions: `gh extension install https://github.com/rneatherway/gh-slack`, then run `eval $(gh-slack auth -t <your-slack-team>)` once to authenticate.
 
 
 
@@ -75,6 +75,8 @@
 | `SLACK_TEAM`              | _(falls back to first `GITHUB_ORG` value)_ | Slack team name passed to `gh slack`, used to search your Slack activity for the daily log |
 
 The evening hour Daily Activity generation runs at is configurable via `dailyActivityHour` in `data/config.json` (default `18`, local Pacific time). A standalone summary file copy is saved later via `dailySummaryFileHour` (default `20`).
+
+In Settings, use the Slack channel allowlist and blocklist to filter Daily Activity mentions. An empty allowlist includes all channels; the blocklist always takes precedence. Direct and group messages are always included.
 
 Organization names are trimmed, deduplicated, and matched case-insensitively. In **Ignored Repos**, use `owner/repo-name` to exclude a repository in just one organization, or `repo-name` to exclude that name across all configured organizations. PR details are fetched in sequential GraphQL batches of at most five PRs, rather than one REST detail request per PR; a failed batch does not discard details from successful batches.
 

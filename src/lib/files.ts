@@ -1,5 +1,6 @@
 import { readFile, writeFile, mkdir, access, readdir, unlink } from "fs/promises";
 import path from "path";
+import { normalizeSlackChannel } from "./slackChannels";
 
 // --- Types ---
 
@@ -16,6 +17,8 @@ export type AppConfig = {
   fontSize: string;
   dailyActivityHour: number;
   dailySummaryFileHour: number;
+  slackChannels: string[];
+  blockedSlackChannels: string[];
 };
 
 // --- Paths ---
@@ -152,13 +155,37 @@ function configPath(): string {
   return path.join(dataDir(), "config.json");
 }
 
-const defaultConfig: AppConfig = { ignoredRepos: [], fontSize: '1', dailyActivityHour: 18, dailySummaryFileHour: 20 };
+const defaultConfig: AppConfig = {
+  ignoredRepos: [],
+  fontSize: '1',
+  dailyActivityHour: 18,
+  dailySummaryFileHour: 20,
+  slackChannels: [],
+  blockedSlackChannels: [],
+};
 
-export async function readConfig(): Promise<AppConfig> {
+export async function readConfig(options: { strict?: boolean } = {}): Promise<AppConfig> {
   try {
     const raw = await readFile(configPath(), "utf-8");
-    return { ...defaultConfig, ...JSON.parse(raw) } as AppConfig;
-  } catch {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("Invalid settings format");
+    }
+    const config = { ...defaultConfig, ...parsed } as AppConfig;
+    if (options.strict) {
+      for (const list of [config.slackChannels, config.blockedSlackChannels]) {
+        if (!Array.isArray(list) || list.some((channel: unknown) =>
+          typeof channel !== "string" || !normalizeSlackChannel(channel)
+        )) {
+          throw new Error("Invalid Slack channel settings");
+        }
+      }
+    }
+    return config;
+  } catch (error) {
+    if (options.strict && !(error instanceof Error && "code" in error && error.code === "ENOENT")) {
+      throw error;
+    }
     return { ...defaultConfig };
   }
 }

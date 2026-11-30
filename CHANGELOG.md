@@ -7,6 +7,7 @@ All notable changes to git-stuff-done are documented here.
 ### Added
 
 - **Meetings in Daily Activity** — the end-of-day log now lists the meetings you accepted or organized (title, time, and a link to the calendar event), with whether a Teams recording is available. If you're not signed in to WorkIQ yet, a browser window opens to sign you in.
+- **Slack mention channel filters** — choose which channels to include or exclude in Daily Activity mentions. Direct and group messages remain included.
 
 ### Changed
 
@@ -14,7 +15,7 @@ All notable changes to git-stuff-done are documented here.
 
 ### Removed
 
-- **Slack summary in Daily Activity** — the summary of Slack messages you sent, and its Slack Channels allowlist in Settings, have been removed. Daily Activity no longer shows "Slack summary unavailable."
+- **Slack summary in Daily Activity** — the summary of Slack messages you sent has been removed. Daily Activity no longer shows "Slack summary unavailable."
 
 ## 2026-10-14
 
