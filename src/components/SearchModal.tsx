@@ -463,7 +463,7 @@ export default function SearchModal({
 
       const data = await res.json().catch(() => ({}));
       const savedPath = data.path ?? data.filename ?? `${date}-search.md`;
-      if (!data.pushed && !data.pushSkipped) {
+      if (!data.pushed) {
         setSearchError(`Saved locally to summaries/${savedPath}, but push failed: ${data.pushError || 'Retry Commit & Push.'}`);
         return;
       }

@@ -107,21 +107,3 @@ test('creates the first data-only commit without consuming unrelated staged code
   assert.equal(git('show', '--pretty=', '--name-only', 'HEAD'), 'logs/day.md');
   assert.equal(git('diff', '--cached', '--name-only'), 'code.txt');
 });
-
-test('GIT_STUFF_DONE_PUSH=false commits locally without pushing', (t) => {
-  const previous = process.env.GIT_STUFF_DONE_PUSH;
-  process.env.GIT_STUFF_DONE_PUSH = 'false';
-  t.after(() => {
-    if (previous === undefined) delete process.env.GIT_STUFF_DONE_PUSH;
-    else process.env.GIT_STUFF_DONE_PUSH = previous;
-  });
-  const { cwd, git, commitWorkLog } = repository(t);
-  const remoteHead = git('rev-parse', 'refs/remotes/origin/main');
-  writeFileSync(path.join(cwd, 'logs', 'day.md'), 'local only');
-  const result = commitWorkLog();
-  assert.equal(result.committed, true);
-  assert.equal(result.pushed, false);
-  assert.equal(result.pushSkipped, true);
-  assert.notEqual(git('rev-parse', 'HEAD'), remoteHead);
-  assert.equal(git('ls-remote', 'origin', 'refs/heads/main').split('\t')[0], remoteHead);
-});

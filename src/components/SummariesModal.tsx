@@ -204,7 +204,7 @@ export default function SummariesModal({
       setFiles((prev) => prev.filter((f) => f.name !== selectedFile));
       setSelectedFile(null);
       setContent(null);
-      if (!data.pushed && !data.pushSkipped) {
+      if (!data.pushed) {
         setError(`Deleted locally, but push failed: ${data.pushError || 'Retry Commit & Push.'}`);
       }
     } catch (e) {

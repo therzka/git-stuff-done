@@ -7,7 +7,6 @@ All notable changes to git-stuff-done are documented here.
 ### Added
 
 - Local integrations can append links to a day's work log without duplicating an existing link or replacing notes.
-- A local-only mode commits work-log changes without pushing them to a remote.
 
 ### Fixed
 

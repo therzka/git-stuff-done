@@ -6,13 +6,7 @@ export type CommitResult = {
   pushed: boolean;
   message: string;
   pushError?: string;
-  /** True when GIT_STUFF_DONE_PUSH=false keeps commits local. */
-  pushSkipped?: boolean;
 };
-
-export function isPushEnabled(): boolean {
-  return process.env.GIT_STUFF_DONE_PUSH?.trim().toLowerCase() !== "false";
-}
 
 export function commitWorkLog(
   message?: string,
@@ -45,7 +39,6 @@ export function commitWorkLog(
   }
 
   const result = { committed, message: committed ? commitMessage : "Nothing to commit" };
-  if (!isPushEnabled()) return { ...result, pushed: false, pushSkipped: true };
   // Retry earlier unpushed commits even when this run has no new data changes.
   try {
     execFileSync("git", ["push"], { cwd, timeout: 60_000 });
