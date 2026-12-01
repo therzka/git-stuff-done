@@ -123,7 +123,9 @@ function tick(): void {
 
   try {
     const result = commitWorkLog();
-    if (!result.pushed) {
+    if (result.pushSkipped) {
+      console.log(`Scheduler: ${result.committed ? `committed work log locally — ${result.message}` : "no new changes"}; push disabled`);
+    } else if (!result.pushed) {
       console.error(`Scheduler: push failed (will retry next hour): ${result.pushError}`);
     } else if (result.committed) {
       console.log(`Scheduler: committed work log — ${result.message}`);

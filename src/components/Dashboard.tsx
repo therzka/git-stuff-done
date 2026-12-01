@@ -422,7 +422,7 @@ export default function Dashboard() {
     try {
       const res = await fetch('/api/commit', { method: 'POST' });
       const data = await res.json();
-      if (!res.ok || !data.pushed) {
+      if (!res.ok || (!data.pushed && !data.pushSkipped)) {
         setCommitState('error');
         setCommitError(data.pushError || data.message || 'Failed to commit and push.');
       } else {

@@ -71,6 +71,7 @@
 | `GITHUB_ORG`              | _(none)_                          | Comma-separated GitHub orgs for PRs, issues, notifications, links, repository selection, member autocomplete, and daily activity |
 | `GITHUB_READ_TOKEN`       | _(falls back to `gh auth token`)_ | GitHub PAT with Issues, PRs, Notifications, Actions, Contents scopes    |
 | `GIT_STUFF_DONE_DATA_DIR` | `./` (app dir)                    | Path to a git repo where `logs/` and `data/` will be stored             |
+| `GIT_STUFF_DONE_PUSH`     | `true`                            | Set to `false` to commit work-log data locally without running `git push` |
 | `DAILY_ACTIVITY_MODEL`    | `gpt-4.1`                         | Model used to summarize Slack activity for the daily log                |
 | `SLACK_TEAM`              | _(falls back to first `GITHUB_ORG` value)_ | Slack team name passed to `gh slack`, used to search your Slack activity for the daily log |
 
@@ -80,7 +81,7 @@ In Settings, use the Slack channel allowlist and blocklist to filter Daily Activ
 
 Organization names are trimmed, deduplicated, and matched case-insensitively. In **Ignored Repos**, use `owner/repo-name` to exclude a repository in just one organization, or `repo-name` to exclude that name across all configured organizations. PR details are fetched in sequential GraphQL batches of at most five PRs, rather than one REST detail request per PR; a failed batch does not discard details from successful batches.
 
-Auto-commit only includes `logs/`, `summaries/`, `attachments/`, and `data/` under `GIT_STUFF_DONE_DATA_DIR`. Unrelated staged and unstaged changes remain untouched. Configure a writable Git remote and upstream branch in that repository; push failures (including a missing upstream) are reported separately from successful local commits. Retrying **Commit & Push** does not require another edit.
+Auto-commit only includes `logs/`, `summaries/`, `attachments/`, and `data/` under `GIT_STUFF_DONE_DATA_DIR`. Unrelated staged and unstaged changes remain untouched. Configure a writable Git remote and upstream branch in that repository; push failures (including a missing upstream) are reported separately from successful local commits. Retrying **Commit & Push** does not require another edit. Set `GIT_STUFF_DONE_PUSH=false` to keep auto-commits and **Commit & Push** local; nothing is pushed.
 
 ## Local work-log integrations
 
@@ -92,7 +93,7 @@ curl --fail-with-body http://127.0.0.1:3000/api/log \
   --data '{"date":"2026-12-01","title":"Meeting recap","url":"https://example.com/recap"}'
 ```
 
-The date is `YYYY-MM-DD` in Pacific time. The endpoint writes to the server's `GIT_STUFF_DONE_DATA_DIR`, ignores a URL already present in that day's log, and returns `{ success, added, content, date }`. It does not commit or push, but the dashboard's existing hourly auto-commit **still commits and pushes** these edits. This endpoint alone does not make the application local-only. Keep the server on a trusted local interface.
+The date is `YYYY-MM-DD` in Pacific time. The endpoint writes to the server's `GIT_STUFF_DONE_DATA_DIR`, ignores a URL already present in that day's log, and returns `{ success, added, content, date }`. The endpoint itself runs no Git commands; the hourly auto-commit later commits the change and pushes it unless `GIT_STUFF_DONE_PUSH=false`. Keep the server on a trusted local interface.
 
 The editor checks for external updates every five seconds while visible and on tab focus. External appends are merged with pending typing. Incompatible edits show an error instead of overwriting either version; keep the draft open and copy it before reloading to reconcile it with the saved file. Full replacements using `PUT /api/log` must include `baseContent`, the exact content previously returned by `GET /api/log?date=YYYY-MM-DD`; a stale replacement returns HTTP 409 with the current saved `content`.
 
