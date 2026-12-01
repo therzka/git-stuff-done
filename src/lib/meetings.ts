@@ -163,9 +163,8 @@ export function renderMeetingsSection(result: MeetingsResult): string {
     const role = m.organized ? " (organizer)" : "";
     return `- ${formatTime(m.start)}–${formatTime(m.end)} — ${label}${role}${RECORDING_LABEL[m.recording]}`;
   });
-  const note = "_Accepted or organized meetings from your calendar; attendance isn't verified._";
   const warning = result.partial ? "\n\n_⚠️ Calendar results were incomplete — some meetings may be missing._" : "";
-  return `${note}\n\n${lines.join("\n")}${warning}`;
+  return `${lines.join("\n")}${warning}`;
 }
 
 type FetchResult = { data?: Record<string, unknown> & { value?: unknown[] }; statusCode?: number; errorCode?: string; error?: unknown };

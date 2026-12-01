@@ -12,6 +12,8 @@ All notable changes to git-stuff-done are documented here.
 ### Changed
 
 - **Better Slack mentions in Daily Activity** — the Mentions section is now titled **Slack Mentions**, searches additional pages of messages, includes the surrounding conversation, and notes whether you've responded. A warning appears if some Slack activity couldn't be read.
+- **Cleaner Daily Activity output** — meetings no longer include an attendance disclaimer, and the Slack Mentions section is omitted when there are no mentions to show.
+- **More Copilot agent PRs in Daily Activity** — PRs can now be found using GitHub activity as well as recent agent sessions, including when regenerating past days.
 
 ### Removed
 

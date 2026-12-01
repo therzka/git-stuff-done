@@ -116,3 +116,24 @@ test('an empty organization configuration never triggers an unscoped repository 
   const github = loadGitHub({}, {}, ' , ');
   await assert.rejects(github.fetchOrgRepos(), /No GitHub organizations configured/);
 });
+
+test('finds older Copilot PRs from GitHub and checks known agent PRs outside the search', async () => {
+  const renamed = { event: 'renamed', created_at: '2026-11-25T18:00:00Z', actor: { login: 'me' } };
+  const client = {
+    users: { getAuthenticated: async () => ({ data: { login: 'me' } }) },
+    request: async (route, args) => {
+      if (route === 'GET /search/issues') {
+        return { data: { items: [searchItem(1), searchItem(2)] } };
+      }
+      const events = {
+        1: [renamed, { event: 'committed', message: 'Change\n\nCo-authored-by: Copilot App <copilot@example.com>' }],
+        2: [renamed, { event: 'copilot_work_started', performed_via_github_app: { slug: 'copilot-pull-request-reviewer' } }],
+        3: [renamed],
+      };
+      return { data: events[args.issue_number] };
+    },
+  };
+  const github = loadGitHub(client, {}, 'alpha');
+  const result = await github.findAgentPRsActiveOn([{ repoFullName: 'other/repo', number: 3 }], '2026-11-25');
+  assert.deepEqual(result.map((p) => `${p.repoFullName}#${p.number}`).sort(), ['alpha/repo#1', 'other/repo#3']);
+});

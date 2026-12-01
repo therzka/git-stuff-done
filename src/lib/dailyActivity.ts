@@ -33,7 +33,7 @@
 import { CopilotClient } from "@github/copilot-sdk";
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { fetchGitHubActivity, extractGitHubUrls, fetchLinkInfo, type GitHubActivity, type GitHubLinkInfo } from "./github";
+import { fetchGitHubActivity, extractGitHubUrls, fetchLinkInfo, findAgentPRsActiveOn, type GitHubActivity, type GitHubLinkInfo } from "./github";
 import { cleanSlackText, createEnrichmentContext, getMessageContext } from "./slackThreadContext";
 import { normalizeSlackChannel } from "./slackChannels";
 import { fetchAgentTasks } from "./agentTasks";
@@ -72,27 +72,53 @@ function isoToLocalDate(iso: string): string | null {
   return new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
 }
 
-/** Agent-session PRs whose PR was created or updated on `date`. */
+/**
+ * Copilot agent PRs worked on during `date`: the agent session's own dates
+ * match, or the PR's timeline shows a commit, coding-agent run, or my own
+ * action that day. PRs come from agent sessions and from a GitHub search, so
+ * PRs whose sessions have aged out of the session list are still found.
+ */
 async function fetchAgentActivity(date: string): Promise<AgentPR[]> {
   try {
-    const raw = await fetchAgentTasks(30);
-    const tasks = raw
-      .filter((t) => t.pullRequestNumber !== null && t.repository)
-      .filter((t) => (t.createdAt && isoToLocalDate(t.createdAt) === date) || (t.updatedAt && isoToLocalDate(t.updatedAt) === date));
+    let raw: Awaited<ReturnType<typeof fetchAgentTasks>> = [];
+    try {
+      raw = await fetchAgentTasks(100);
+    } catch (e) {
+      console.warn("[dailyActivity] fetchAgentTasks failed, using GitHub search only:", e);
+    }
+    const onDate = (iso: string | null | undefined) => !!iso && isoToLocalDate(iso) === date;
+    const refs = new Map<string, { repoFullName: string; number: number; name?: string; url?: string | null }>();
+    const sessionMatch = new Set<string>();
+    for (const t of raw) {
+      if (t.pullRequestNumber === null || !t.repository) continue;
+      const k = `${t.repository}#${t.pullRequestNumber}`;
+      if (!refs.has(k)) {
+        refs.set(k, { repoFullName: t.repository, number: t.pullRequestNumber, name: t.name, url: t.pullRequestUrl });
+      }
+      if (onDate(t.createdAt) || onDate(t.updatedAt)) sessionMatch.add(k);
+    }
+    const unmatched = [...refs.entries()]
+      .filter(([k]) => !sessionMatch.has(k))
+      .map(([, r]) => ({ repoFullName: r.repoFullName, number: r.number }));
+    const selected = new Set(sessionMatch);
+    for (const p of await findAgentPRsActiveOn(unmatched, date)) {
+      const k = `${p.repoFullName}#${p.number}`;
+      selected.add(k);
+      if (!refs.has(k)) refs.set(k, p);
+    }
+    const prs = [...selected].map((k) => refs.get(k)!);
 
     // `gh agent-task list`'s `name` field is sometimes missing for a task even
     // though it has an attached PR, which used to render as the literal string
     // "undefined". Fetch the real PR title from GitHub instead of trusting it.
-    const urls = tasks.map(
-      (t) => t.pullRequestUrl ?? `https://github.com/${t.repository}/pull/${t.pullRequestNumber}`,
-    );
+    const urls = prs.map((p) => p.url ?? `https://github.com/${p.repoFullName}/pull/${p.number}`);
     const infos = await Promise.all(urls.map((u) => fetchLinkInfo(u)));
 
-    return tasks.map((t, i) => ({
-      number: t.pullRequestNumber as number,
-      title: infos[i]?.title ?? t.name ?? `PR #${t.pullRequestNumber}`,
+    return prs.map((p, i) => ({
+      number: p.number,
+      title: infos[i]?.title ?? p.name ?? `PR #${p.number}`,
       url: urls[i],
-      repoFullName: t.repository as string,
+      repoFullName: p.repoFullName,
     }));
   } catch (e) {
     console.error("[dailyActivity] fetchAgentActivity failed:", e);
@@ -180,7 +206,7 @@ export type DailyActivityParts = {
 /** Assemble the full Daily Activity block body (between the markers). */
 export function assembleSection(date: string, parts: DailyActivityParts): string {
   const githubList = renderGitHubList(parts.gh, parts.agent);
-  const mentions = parts.mentionsSection.trim() || "_No mentions found._";
+  const mentions = parts.mentionsSection.trim();
   return [
     `## 📊 Daily Activity — ${date}`,
     ``,
@@ -189,9 +215,9 @@ export function assembleSection(date: string, parts: DailyActivityParts): string
     ``,
     `### Meetings`,
     parts.meetingsSection.trim() || "_No accepted or organized meetings._",
-    ``,
-    `### Slack Mentions`,
-    mentions,
+    ...(mentions && mentions !== "_No mentions found._"
+      ? ["", "### Slack Mentions", mentions]
+      : []),
   ].join("\n");
 }
 
@@ -549,8 +575,8 @@ export function parseMentionsResponse(text: string): MentionsResult {
  * groups on consecutive lines despite prompt instructions), then linkify any
  * bare GitHub PR/issue URLs the model preserved from the original messages
  * using the same conventions as the rest of the app (see src/lib/copilot.ts).
- * Returns "" if nothing substantive remains, so assembleSection can substitute
- * the section's empty-state marker.
+ * Returns "" if nothing substantive remains, so the caller can apply its
+ * empty-state behavior.
  */
 async function formatBulletSection(section: string): Promise<string> {
   if (!section || section.startsWith("_")) return section; // fallback / "no activity" text

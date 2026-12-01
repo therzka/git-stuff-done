@@ -992,6 +992,128 @@ function utcBoundsForLocalDay(date: string, timeZone = "America/Los_Angeles"): {
   return { startMs, endMs };
 }
 
+export type PRRef = { repoFullName: string; number: number };
+
+/**
+ * Find Copilot agent PRs worked on during `date` (PT). Candidates are every PR
+ * in `knownAgentPRs` (from agent sessions, checked as-is), plus PRs involving
+ * me that existed by the end of the day and were updated since its start.
+ * Search candidates only count if they show a Copilot signal: Copilot authored
+ * the PR, a commit is co-authored by Copilot, or the Copilot coding agent
+ * worked on it. A PR is included if its timeline shows work that day: a
+ * commit, a Copilot coding agent event, or an action by me. Timeline events
+ * keep their original timestamps, unlike a PR's `updated_at` or an agent
+ * session's dates, so this works for past days.
+ */
+export async function findAgentPRsActiveOn(knownAgentPRs: PRRef[], date: string): Promise<PRRef[]> {
+  const octokit = await getOctokit();
+  const { data: userData } = await octokit.users.getAuthenticated();
+  const user = userData.login.toLowerCase();
+  const { startMs, endMs } = utcBoundsForLocalDay(date);
+  const toSearchDate = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+  const key = (p: PRRef) => `${p.repoFullName}#${p.number}`;
+
+  type Candidate = PRRef & { knownAgent: boolean; copilotAuthored: boolean };
+  const candidates = new Map<string, Candidate>();
+  for (const p of knownAgentPRs) {
+    candidates.set(key(p), { ...p, knownAgent: true, copilotAuthored: false });
+  }
+  for (const org of getGitHubOrgs()) {
+    try {
+      for (let page = 1; page <= 10; page++) {
+        const res = await octokit.request("GET /search/issues", {
+          q: `is:pr involves:${userData.login} org:${org} created:<=${toSearchDate(endMs)} updated:>=${toSearchDate(startMs)}`,
+          per_page: 100,
+          page,
+          advanced_search: "true",
+        });
+        const data = res.data as { items: { number: number; repository_url: string; user?: { login?: string } | null }[] };
+        for (const item of data.items) {
+          const repoFullName = item.repository_url.split("/repos/")[1] ?? "";
+          const ref = { repoFullName, number: item.number };
+          if (!repoFullName || candidates.has(key(ref))) continue;
+          candidates.set(key(ref), {
+            ...ref,
+            knownAgent: false,
+            copilotAuthored: isCopilotLogin(item.user?.login ?? ""),
+          });
+        }
+        if (data.items.length < 100) break;
+      }
+    } catch (e) {
+      console.warn(`[github] findAgentPRsActiveOn: search failed for ${org}:`, (e as Error)?.message);
+    }
+  }
+
+  type TimelineEvent = {
+    event?: string;
+    created_at?: string;
+    submitted_at?: string;
+    message?: string;
+    author?: { name?: string; email?: string; date?: string };
+    committer?: { date?: string };
+    actor?: { login?: string } | null;
+    user?: { login?: string } | null;
+    performed_via_github_app?: { slug?: string } | null;
+  };
+  // Notifications and cross-links aren't work on the PR itself.
+  const passive = new Set([
+    "mentioned",
+    "subscribed",
+    "unsubscribed",
+    "connected",
+    "disconnected",
+    "cross-referenced",
+    "referenced",
+  ]);
+  const isAgentEvent = (e: TimelineEvent) => e.performed_via_github_app?.slug === "copilot-swe-agent";
+  const isCopilotCommit = (e: TimelineEvent) =>
+    e.event === "committed" &&
+    ((e.message ?? "").split("\n").some((l) => /^co-authored-by:.*copilot/i.test(l) && !/autofix/i.test(l)) ||
+      /copilot@users\.noreply\.github\.com/i.test(e.author?.email ?? "") ||
+      isCopilotLogin(e.author?.name ?? ""));
+  const isWork = (e: TimelineEvent): boolean => {
+    const ts = Date.parse(e.created_at ?? e.submitted_at ?? e.committer?.date ?? "");
+    if (Number.isNaN(ts) || ts < startMs || ts > endMs) return false;
+    if (e.event === "committed" || isAgentEvent(e)) return true;
+    const actor = (e.actor?.login ?? e.user?.login ?? "").toLowerCase();
+    return actor === user && !passive.has(e.event ?? "");
+  };
+
+  const active: PRRef[] = [];
+  const check = async (c: Candidate) => {
+    const [owner, repo] = c.repoFullName.split("/");
+    let worked = false;
+    let agent = c.knownAgent || c.copilotAuthored;
+    try {
+      for (let page = 1; page <= 10 && !(worked && agent); page++) {
+        const res = await octokit.request("GET /repos/{owner}/{repo}/issues/{issue_number}/timeline", {
+          owner,
+          repo,
+          issue_number: c.number,
+          per_page: 100,
+          page,
+        });
+        const events = res.data as TimelineEvent[];
+        worked ||= events.some(isWork);
+        agent ||= events.some((e) => isAgentEvent(e) || isCopilotCommit(e));
+        if (events.length < 100) break;
+      }
+    } catch (e) {
+      console.warn(`[github] findAgentPRsActiveOn: timeline failed for ${key(c)}:`, (e as Error)?.message);
+    }
+    if (worked && agent) active.push({ repoFullName: c.repoFullName, number: c.number });
+  };
+
+  const queue = [...candidates.values()];
+  await Promise.all(
+    Array.from({ length: Math.min(6, queue.length) }, async () => {
+      for (let c = queue.shift(); c; c = queue.shift()) await check(c);
+    }),
+  );
+  return active;
+}
+
 export async function fetchGitHubActivity(date: string): Promise<GitHubActivity> {
   const octokit = await getOctokit();
   const config = await readConfig();
