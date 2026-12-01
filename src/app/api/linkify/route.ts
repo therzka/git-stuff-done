@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getTodayDate, readLog, writeLog, isValidDate } from '@/lib/files';
+import { getTodayDate, readLog, writeLog, isValidDate, LogConflictError } from '@/lib/files';
 import { linkifyWorkLog } from '@/lib/copilot';
 
 export async function POST(request: NextRequest) {
@@ -22,11 +22,14 @@ export async function POST(request: NextRequest) {
 
     console.log("[linkify] Raw log:", raw.length, "chars — linkifying...");
     const content = await linkifyWorkLog(raw);
-    await writeLog(date, content);
+    await writeLog(date, content, raw);
     console.log("[linkify] Done — linkified log:", content.length, "chars");
 
     return NextResponse.json({ success: true, content });
   } catch (error) {
+    if (error instanceof LogConflictError) {
+      return NextResponse.json({ success: false, error: 'The log changed while linkifying. Try again.' }, { status: 409 });
+    }
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error("[linkify] Error:", message);
     return NextResponse.json(

@@ -82,10 +82,26 @@ Organization names are trimmed, deduplicated, and matched case-insensitively. In
 
 Auto-commit only includes `logs/`, `summaries/`, `attachments/`, and `data/` under `GIT_STUFF_DONE_DATA_DIR`. Unrelated staged and unstaged changes remain untouched. Configure a writable Git remote and upstream branch in that repository; push failures (including a missing upstream) are reported separately from successful local commits. Retrying **Commit & Push** does not require another edit.
 
+## Local work-log integrations
+
+Use the running dashboard's `POST /api/log` endpoint to append a link without replacing the day's notes:
+
+```bash
+curl --fail-with-body http://127.0.0.1:3000/api/log \
+  -H 'Content-Type: application/json' \
+  --data '{"date":"2026-12-01","title":"Meeting recap","url":"https://example.com/recap"}'
+```
+
+The date is `YYYY-MM-DD` in Pacific time. The endpoint writes to the server's `GIT_STUFF_DONE_DATA_DIR`, ignores a URL already present in that day's log, and returns `{ success, added, content, date }`. It does not commit or push, but the dashboard's existing hourly auto-commit **still commits and pushes** these edits. This endpoint alone does not make the application local-only. Keep the server on a trusted local interface.
+
+The editor checks for external updates every five seconds while visible and on tab focus. External appends are merged with pending typing. Incompatible edits show an error instead of overwriting either version; keep the draft open and copy it before reloading to reconcile it with the saved file. Full replacements using `PUT /api/log` must include `baseContent`, the exact content previously returned by `GET /api/log?date=YYYY-MM-DD`; a stale replacement returns HTTP 409 with the current saved `content`.
+
+Integrations must use the API rather than editing files directly to participate in serialized, atomic writes. A competing writer causes a retryable error after five seconds. If an app crash leaves a `logs/YYYY-MM-DD.md.lock` directory, stop all app instances and confirm no writer is running before removing that specific empty directory.
+
 ## Development checks
 
 ```bash
-npm test         # Focused Git, multi-org, and PR batching regression tests
+npm test        # Focused storage, editor synchronization, Git, and GitHub regression tests
 npm run lint    # ESLint
 npm run build   # Production build and TypeScript checks
 ```

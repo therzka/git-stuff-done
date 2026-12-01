@@ -6,11 +6,11 @@ import TiptapEditor, { type TiptapEditorHandle } from './TiptapEditor';
 import { DEMO_LOG_CONTENT, DEMO_RICH_LOG_CONTENT } from '@/lib/demo';
 import SlackThreadModal from './SlackThreadModal';
 import { PLACEHOLDER_PREFIX } from '@/lib/customImage';
-import { upsertBlock } from '@/lib/managedBlock';
-import { DAILY_ACTIVITY_KEY } from '@/lib/constants';
+import { LogSession, type LogState } from '@/lib/logSession';
+import { useVisibilityPolling } from '@/hooks/useVisibilityPolling';
 
 
-type SaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved';
+type SaveStatus = LogState['status'];
 
 const STATUS_LABEL: Record<SaveStatus, string> = {
   idle: '', unsaved: 'Unsaved changes', saving: 'Saving...', saved: 'Saved ✓',
@@ -38,6 +38,10 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
   const [hasContent, setHasContent] = useState(false);
   const [slackModalUrl, setSlackModalUrl] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(isDemo);
+  const sessionRef = useRef<LogSession | null>(null);
+  const pollRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const errorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestContentRef = useRef(content);
@@ -50,6 +54,19 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
+    const session = new LogSession(currentDate, (next) => {
+      if (cancelled) return;
+      if (latestContentRef.current !== next.content) setContent(next.content);
+      latestContentRef.current = next.content;
+      setHasContent(!!next.content.trim());
+      setStatus(next.status);
+      setSaveError(next.error);
+      setLoaded(next.loaded);
+    });
+    sessionRef.current = session;
+    setLoaded(isDemo);
+    setSaveError(null);
     async function fetchLog() {
       if (isDemo) {
         setContent(DEMO_LOG_CONTENT);
@@ -57,35 +74,34 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
         setStatus('idle');
         return;
       }
-      const res = await fetch(`/api/log?date=${currentDate}`);
-      const data = await res.json();
-      if (!cancelled) {
-        setContent(data.content);
-        latestContentRef.current = data.content;
-        setHasContent(!!data.content.trim());
-        setStatus('idle');
-      }
+      await session.load(controller.signal);
     }
     fetchLog();
     // Preload org members cache so @mention search is instant
     if (!isDemo) fetch('/api/org-members?preload=1').catch(() => {});
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      controller.abort();
+      pollRef.current?.abort();
+      if (timerRef.current) clearTimeout(timerRef.current);
+      if (!isDemo && !latestContentRef.current.includes(PLACEHOLDER_PREFIX)) void session.save();
+    };
   }, [currentDate, isDemo]);
 
+  useVisibilityPolling(() => {
+    if (isDemo || latestContentRef.current.includes(PLACEHOLDER_PREFIX)) return;
+    pollRef.current?.abort();
+    const controller = new AbortController();
+    pollRef.current = controller;
+    void sessionRef.current?.refresh(controller.signal);
+  }, 5000);
+
   const save = useCallback(async (text: string) => {
-    if (isDemo) return;
-    setStatus('saving');
-    try {
-      await fetch('/api/log', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: currentDate, content: text }),
-      });
-      setStatus('saved');
-    } catch {
-      setStatus('unsaved');
-    }
-  }, [currentDate, isDemo]);
+    if (isDemo) return true;
+    if (text.includes(PLACEHOLDER_PREFIX)) return false;
+    sessionRef.current?.edit(text);
+    return await sessionRef.current?.save() ?? false;
+  }, [isDemo]);
 
   const handleLinkify = async () => {
     setLinkifying(true);
@@ -100,7 +116,12 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
     }
 
     // Save first, then linkify
-    await save(latestContentRef.current);
+    if (!await save(latestContentRef.current)) {
+      setLinkifying(false);
+      return;
+    }
+    const requestSession = sessionRef.current;
+    const requestDate = currentDate;
     try {
       const res = await fetch('/api/linkify', {
         method: 'POST',
@@ -108,12 +129,14 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
         body: JSON.stringify({ date: currentDate }),
       });
       const data = await res.json();
+      if (currentDateRef.current !== requestDate || sessionRef.current !== requestSession) return;
       if (data.success && data.content) {
-        setContent(data.content);
-        latestContentRef.current = data.content;
-        setHasContent(!!data.content.trim());
-        setStatus('saved');
+        await requestSession?.refresh(new AbortController().signal);
+      } else {
+        setSaveError(data.error || data.message || 'Failed to linkify log');
       }
+    } catch {
+      setSaveError('Failed to linkify log');
     } finally {
       setLinkifying(false);
     }
@@ -122,10 +145,11 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
   const handleGenerateActivity = async () => {
     if (isDemo) return;
     const requestDate = currentDate;
+    const requestSession = sessionRef.current;
     setGenerating(true);
     try {
       // Persist current edits first so we merge into the latest content.
-      await save(latestContentRef.current);
+      if (!await save(latestContentRef.current)) return;
       const res = await fetch('/api/daily-activity', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -138,16 +162,14 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
       // content, so skip the client-side merge/save in that case. Read from
       // a ref (not the closure-local currentDate, which is frozen at the
       // value from click time) so navigation during the await is detected.
-      if (currentDateRef.current !== requestDate) return;
+      if (currentDateRef.current !== requestDate || sessionRef.current !== requestSession) return;
       if (data.success && data.section) {
         // Cancel any pending debounced autosave so it can't land after (and
         // silently overwrite) the merge-save below with stale pre-merge text.
         if (timerRef.current) clearTimeout(timerRef.current);
-        const merged = upsertBlock(latestContentRef.current, DAILY_ACTIVITY_KEY, data.section);
-        setContent(merged);
-        latestContentRef.current = merged;
-        setHasContent(!!merged.trim());
-        await save(merged);
+        if (await requestSession?.refresh(new AbortController().signal)) {
+          await save(latestContentRef.current);
+        }
       } else {
         handleUploadError(data.error || 'Failed to generate daily activity');
       }
@@ -158,18 +180,19 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
     }
   };
 
-  const scheduleAutosave = useCallback((text: string) => {
+  const scheduleAutosave = useCallback(() => {
     setStatus('unsaved');
     if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => save(text), 1000);
+    timerRef.current = setTimeout(() => save(latestContentRef.current), 1000);
   }, [save]);
 
   const handleEditorUpdate = useCallback((markdown: string) => {
     latestContentRef.current = markdown;
+    sessionRef.current?.edit(markdown, !markdown.includes(PLACEHOLDER_PREFIX));
     setHasContent(!!markdown.trim());
     // Pause auto-save while any image upload placeholder is in the document
     if (!markdown.includes(PLACEHOLDER_PREFIX)) {
-      scheduleAutosave(markdown);
+      scheduleAutosave();
     }
   }, [scheduleAutosave]);
 
@@ -227,7 +250,7 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
           )}
           <button
             onClick={handleGenerateActivity}
-            disabled={generating || isDemo}
+            disabled={generating || isDemo || !loaded}
             title={isDemo ? 'Disabled in demo mode' : 'Generate today\u2019s GitHub + Slack activity summary'}
             className="flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1 text-xs font-semibold text-accent-foreground transition hover:opacity-80 disabled:opacity-40"
           >
@@ -236,7 +259,7 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
           </button>
           <button
             onClick={handleLinkify}
-            disabled={linkifying || !hasContent}
+            disabled={linkifying || !hasContent || !loaded}
             title="Resolve GitHub links to their issue and PR titles"
             className="flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1 text-xs font-semibold text-accent-foreground transition hover:opacity-80 disabled:opacity-40"
           >
@@ -248,6 +271,7 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
       <TiptapEditor
         ref={editorRef}
         content={content}
+        editable={loaded}
         onUpdate={handleEditorUpdate}
         onSlackLinkClick={setSlackModalUrl}
         placeholder="Start typing your work log..."
@@ -255,6 +279,11 @@ export default function RawWorkLog({ date, isDemo = false, onRegisterInsert }: R
         onDeleteImage={handleDeleteImage}
         onUploadError={handleUploadError}
       />
+      {saveError && (
+        <div role="alert" className="shrink-0 border-t border-destructive/20 px-4 py-2.5 bg-destructive/10 text-destructive text-sm">
+          {saveError}
+        </div>
+      )}
       <SlackThreadModal
         isOpen={slackModalUrl !== null}
         onClose={() => setSlackModalUrl(null)}

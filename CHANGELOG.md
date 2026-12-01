@@ -2,6 +2,16 @@
 
 All notable changes to git-stuff-done are documented here.
 
+## 2026-12-01
+
+### Added
+
+- Local integrations can append links to a day's work log without duplicating an existing link or replacing notes.
+
+### Fixed
+
+- Work logs refresh after external additions and preserve pending typing when links are appended. Conflicting replacements and failed saves now show an error instead of silently losing notes or reporting a successful save.
+
 ## 2026-11-30
 
 ### Added

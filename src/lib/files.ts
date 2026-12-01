@@ -1,4 +1,5 @@
-import { readFile, writeFile, mkdir, access, readdir, unlink } from "fs/promises";
+import { readFile, writeFile, mkdir, access, readdir, unlink, rename, rmdir } from "fs/promises";
+import { randomUUID } from "crypto";
 import path from "path";
 import { normalizeSlackChannel } from "./slackChannels";
 
@@ -75,16 +76,66 @@ async function ensureDirs(): Promise<void> {
 // --- Log I/O ---
 
 export async function readLog(date: string): Promise<string> {
+  if (!isValidDate(date)) throw new Error("Invalid date format");
   try {
     return await readFile(getLogPath(date), "utf-8");
-  } catch {
-    return "";
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return "";
+    throw error;
   }
 }
 
-export async function writeLog(date: string, content: string): Promise<void> {
+export class LogConflictError extends Error {
+  constructor(public readonly content: string) {
+    super("The log changed since it was loaded. Your edits have not been overwritten.");
+    this.name = "LogConflictError";
+  }
+}
+
+/** Serialize cooperating writers across app workers; crashed locks fail closed. */
+export async function updateLog(date: string, update: (current: string) => string): Promise<string> {
+  if (!isValidDate(date)) throw new Error("Invalid date format");
   await ensureDirs();
-  await writeFile(getLogPath(date), content, "utf-8");
+  const filename = getLogPath(date);
+  const lock = `${filename}.lock`;
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      await mkdir(lock);
+      break;
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+      if (Date.now() >= deadline) throw new Error(`Log ${date} is locked by another writer; retry later.`);
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+  const temporary = path.join(dataRoot(), `.log-${date}-${randomUUID()}.tmp`);
+  try {
+    const current = await readLog(date);
+    const content = update(current);
+    if (content !== current) {
+      await writeFile(temporary, content, "utf-8");
+      await rename(temporary, filename);
+    }
+    return content;
+  } finally {
+    try {
+      await unlink(temporary);
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+    } finally {
+      await rmdir(lock);
+    }
+  }
+}
+
+export async function writeLog(date: string, content: string, baseContent?: string): Promise<string> {
+  return updateLog(date, (current) => {
+    if (baseContent !== undefined && current !== baseContent && current !== content) {
+      throw new LogConflictError(current);
+    }
+    return content;
+  });
 }
 
 export async function readRichLog(date: string): Promise<string> {

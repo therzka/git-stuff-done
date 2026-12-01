@@ -38,7 +38,7 @@ import { cleanSlackText, createEnrichmentContext, getMessageContext } from "./sl
 import { normalizeSlackChannel } from "./slackChannels";
 import { fetchAgentTasks } from "./agentTasks";
 import { upsertBlock, extractBlock } from "./managedBlock";
-import { readLog, writeLog, isValidDate, writeSummary, readConfig } from "./files";
+import { readLog, updateLog, isValidDate, writeSummary, readConfig } from "./files";
 import { commitWorkLog } from "./git";
 import { applyLinkification } from "./copilot";
 import { DAILY_ACTIVITY_KEY } from "./constants";
@@ -731,9 +731,7 @@ async function generateDailyActivityImpl(date: string): Promise<string> {
   };
 
   const section = assembleSection(date, parts);
-  const existing = await readLog(date);
-  const updated = upsertBlock(existing, DAILY_ACTIVITY_KEY, section);
-  await writeLog(date, updated);
+  await updateLog(date, (existing) => upsertBlock(existing, DAILY_ACTIVITY_KEY, section));
   commitWorkLog(`docs(activity): daily activity ${date}`);
   return section;
 }

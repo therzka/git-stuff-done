@@ -368,6 +368,7 @@ export interface TiptapEditorHandle {
 
 interface TiptapEditorProps {
   content: string;
+  editable?: boolean;
   onUpdate: (markdown: string) => void;
   placeholder?: string;
   onSlackLinkClick?: (url: string) => void;
@@ -438,7 +439,7 @@ const CustomMention = Mention.extend({
 });
 
 const TiptapEditor = forwardRef<TiptapEditorHandle, TiptapEditorProps>(
-  ({ content, onUpdate, placeholder, onSlackLinkClick, onImageUpload, onDeleteImage, onUploadError }, ref) => {
+  ({ content, editable = true, onUpdate, placeholder, onSlackLinkClick, onImageUpload, onDeleteImage, onUploadError }, ref) => {
     const onUpdateRef = useRef(onUpdate);
     useEffect(() => { onUpdateRef.current = onUpdate; }, [onUpdate]);
 
@@ -473,6 +474,7 @@ const TiptapEditor = forwardRef<TiptapEditorHandle, TiptapEditorProps>(
 
     const editor = useEditor({
       immediatelyRender: false,
+      editable,
       extensions: [
         StarterKit.configure({
           dropcursor: {
@@ -600,6 +602,7 @@ const TiptapEditor = forwardRef<TiptapEditorHandle, TiptapEditorProps>(
 
     // Keep editor ref in sync
     useEffect(() => { tiptapRef.current = editor; }, [editor]);
+    useEffect(() => { editor?.setEditable(editable, false); }, [editor, editable]);
 
     // Update editor when content prop changes externally (initial load, linkify)
     useEffect(() => {
