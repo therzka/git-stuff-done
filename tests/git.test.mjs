@@ -54,7 +54,7 @@ function repository(t, { empty = false } = {}) {
     otherGit('commit', '--quiet', '-m', `Remote edit ${file}`);
     otherGit('push', '--quiet', 'origin', 'main');
   };
-  return { cwd, remote, git, pushFromElsewhere, commitWorkLog: lib.commitWorkLog };
+  return { cwd, remote, git, pushFromElsewhere, commitWorkLog: lib.commitWorkLog, getLastSyncResult: lib.getLastSyncResult };
 }
 
 test('commits only data paths while preserving unrelated staged and unstaged changes', (t) => {
@@ -171,4 +171,21 @@ test('keeps unrelated uncommitted changes when pulling remote edits', (t) => {
   assert.equal(readFileSync(path.join(cwd, 'logs', 'other.md'), 'utf8'), 'edited on remote');
   assert.equal(readFileSync(path.join(cwd, 'code.txt'), 'utf8'), 'unstaged code');
   assert.equal(git('stash', 'list'), '');
+});
+
+test('records the latest sync result so a background conflict can be shown', (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { cwd, git, pushFromElsewhere, commitWorkLog, getLastSyncResult } = repository(t);
+  pushFromElsewhere('logs/day.md', 'edited on remote');
+  writeFileSync(path.join(cwd, 'logs', 'day.md'), 'edited locally');
+  commitWorkLog();
+  const failed = getLastSyncResult();
+  assert.equal(failed.pushed, false);
+  assert.match(failed.pushError, /logs\/day\.md/);
+  assert.ok(!Number.isNaN(Date.parse(failed.at)));
+
+  git('reset', '--quiet', '--hard', 'origin/main');
+  commitWorkLog();
+  assert.equal(getLastSyncResult().pushed, true);
+  assert.equal(getLastSyncResult().pushError, undefined);
 });

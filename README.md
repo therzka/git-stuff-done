@@ -82,7 +82,7 @@ Organization names are trimmed, deduplicated, and matched case-insensitively. In
 
 Auto-commit only includes `logs/`, `summaries/`, `attachments/`, and `data/` under `GIT_STUFF_DONE_DATA_DIR`. Unrelated staged and unstaged changes remain untouched. Configure a writable Git remote and upstream branch in that repository; push failures (including a missing upstream) are reported separately from successful local commits. Retrying **Commit & Push** does not require another edit.
 
-Before pushing, each sync rebases local commits onto the upstream branch, so remote edits are pulled in without merge commits and appear in the open editor within a few seconds. If the same lines of a file were changed both locally and on the remote, the sync stops: nothing is pushed, local files are left exactly as they were, and **Commit & Push** shows which file conflicted. Resolve it in the data repository (`git pull --rebase`), then retry.
+Before pushing, each sync rebases local commits onto the upstream branch, so remote edits are pulled in without merge commits and appear in the open editor within a few seconds. If the same lines of a file were changed both locally and on the remote, the sync stops: nothing is pushed, local files are left exactly as they were, and the dashboard shows which file conflicted (within a minute when it happens during a background sync). Resolve it in the data repository (`git pull --rebase`), then retry.
 
 ## Local work-log integrations
 

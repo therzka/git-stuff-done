@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { commitWorkLog } from "@/lib/git";
+import { commitWorkLog, getLastSyncResult } from "@/lib/git";
+
+export async function GET() {
+  return NextResponse.json({ lastSync: getLastSyncResult() });
+}
 
 export async function POST(request: Request) {
   try {

@@ -10,6 +10,22 @@ export type CommitResult = {
   pushError?: string;
 };
 
+export type SyncStatus = CommitResult & { at: string };
+
+// Kept on globalThis because Next.js can load this module more than once per
+// server process (scheduler vs. route handlers); all copies must share it.
+const syncState = globalThis as typeof globalThis & { __gsdLastSync?: SyncStatus };
+
+/** Result of the most recent sync (hourly, startup, or manual), or null if none has run. */
+export function getLastSyncResult(): SyncStatus | null {
+  return syncState.__gsdLastSync ?? null;
+}
+
+function recordSync(result: CommitResult): CommitResult {
+  syncState.__gsdLastSync = { ...result, at: new Date().toISOString() };
+  return result;
+}
+
 export function commitWorkLog(
   message?: string,
 ): CommitResult {
@@ -46,14 +62,14 @@ export function commitWorkLog(
     const conflictError = pullRemoteChanges(cwd);
     if (conflictError) {
       console.error("[git] Sync stopped; local files are unchanged:", conflictError);
-      return { ...result, pushed: false, pushError: conflictError };
+      return recordSync({ ...result, pushed: false, pushError: conflictError });
     }
     execFileSync("git", ["push"], { cwd, timeout: GIT_TIMEOUT_MS });
-    return { ...result, pushed: true };
+    return recordSync({ ...result, pushed: true });
   } catch (error) {
     const pushError = error instanceof Error ? error.message : String(error);
     console.error("[git] Push failed; local commits are preserved:", pushError);
-    return { ...result, pushed: false, pushError };
+    return recordSync({ ...result, pushed: false, pushError });
   }
 }
 

@@ -6,7 +6,7 @@ All notable changes to git-stuff-done are documented here.
 
 ### Fixed
 
-- **Edits made directly in your work-log repository now sync back to the dashboard** — the hourly sync, **Commit & Push**, and server start now pull remote changes before pushing, so edits made on GitHub appear locally and no longer cause every later push to be rejected. If the same part of a log was changed in both places, nothing is pushed or overwritten and **Commit & Push** shows which file needs attention.
+- **Edits made directly in your work-log repository now sync back to the dashboard** — the hourly sync, **Commit & Push**, and server start now pull remote changes before pushing, so edits made on GitHub appear locally and no longer cause every later push to be rejected. If the same part of a log was changed in both places, nothing is pushed or overwritten and the dashboard shows which file needs attention, including when this happens during the hourly sync.
 
 ## 2026-12-01
 
