@@ -124,7 +124,7 @@ function tick(): void {
   try {
     const result = commitWorkLog();
     if (!result.pushed) {
-      console.error(`Scheduler: push failed (will retry next hour): ${result.pushError}`);
+      console.error(`Scheduler: sync failed (will retry next hour): ${result.pushError}`);
     } else if (result.committed) {
       console.log(`Scheduler: committed work log — ${result.message}`);
     } else {
@@ -141,6 +141,8 @@ function tick(): void {
 export function startScheduler(): void {
   if (intervalId) return; // guard against double-start
   console.log("Scheduler: started (hourly auto-commit + evening daily activity + evening summary file save)");
+  // Sync right away so remote edits made while the app was stopped show up immediately.
+  tick();
   intervalId = setInterval(tick, 60 * 60 * 1000);
 }
 

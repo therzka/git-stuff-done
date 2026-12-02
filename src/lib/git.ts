@@ -1,6 +1,8 @@
 import { execFileSync } from "child_process";
 import { getTodayDate, getDataRoot } from "./files";
 
+const GIT_TIMEOUT_MS = 60_000;
+
 export type CommitResult = {
   committed: boolean;
   pushed: boolean;
@@ -41,12 +43,60 @@ export function commitWorkLog(
   const result = { committed, message: committed ? commitMessage : "Nothing to commit" };
   // Retry earlier unpushed commits even when this run has no new data changes.
   try {
-    execFileSync("git", ["push"], { cwd, timeout: 60_000 });
+    const conflictError = pullRemoteChanges(cwd);
+    if (conflictError) {
+      console.error("[git] Sync stopped; local files are unchanged:", conflictError);
+      return { ...result, pushed: false, pushError: conflictError };
+    }
+    execFileSync("git", ["push"], { cwd, timeout: GIT_TIMEOUT_MS });
     return { ...result, pushed: true };
   } catch (error) {
     const pushError = error instanceof Error ? error.message : String(error);
     console.error("[git] Push failed; local commits are preserved:", pushError);
     return { ...result, pushed: false, pushError };
+  }
+}
+
+/**
+ * Rebase local commits onto the upstream branch so edits made directly on the
+ * remote reach this copy and the following push isn't rejected. On a conflict
+ * the rebase is aborted, leaving local files and commits exactly as they were,
+ * and an error message is returned. Returns null when there was nothing to
+ * reconcile or no upstream is configured (the push then reports that itself).
+ */
+function pullRemoteChanges(cwd: string): string | null {
+  try {
+    execFileSync("git", ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], {
+      cwd, encoding: "utf-8",
+    });
+  } catch {
+    return null;
+  }
+
+  execFileSync("git", ["fetch", "--quiet"], { cwd, timeout: GIT_TIMEOUT_MS });
+  const behind = execFileSync("git", ["rev-list", "--count", "HEAD..@{u}"], {
+    cwd, encoding: "utf-8",
+  }).trim();
+  if (behind === "0") return null;
+
+  try {
+    // --autostash keeps unrelated uncommitted changes in the data repo intact.
+    execFileSync("git", ["rebase", "--autostash", "@{u}"], { cwd, encoding: "utf-8" });
+    return null;
+  } catch (error) {
+    const conflicted = execFileSync("git", ["diff", "--name-only", "--diff-filter=U"], {
+      cwd, encoding: "utf-8",
+    }).trim().split("\n").filter(Boolean);
+    try {
+      execFileSync("git", ["rebase", "--abort"], { cwd });
+    } catch (abortError) {
+      console.error("[git] rebase --abort failed:", abortError);
+    }
+    if (conflicted.length === 0) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return `Couldn't apply remote changes, so nothing was pushed: ${detail}`;
+    }
+    return `${conflicted.join(", ")} changed both locally and on the remote, so nothing was pushed and local files are unchanged. Resolve it in ${cwd} (git pull --rebase), then retry Commit & Push.`;
   }
 }
 

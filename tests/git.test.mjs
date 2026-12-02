@@ -40,7 +40,21 @@ function repository(t, { empty = false } = {}) {
       }),
     },
   });
-  return { cwd, remote, git, commitWorkLog: lib.commitWorkLog };
+  // A second clone stands in for edits made directly on the remote (e.g. on GitHub).
+  const pushFromElsewhere = (file, content) => {
+    const other = mkdtempSync(path.join(root, 'other-'));
+    execFileSync('git', ['clone', '--quiet', remote, other], { env, stdio: 'ignore' });
+    const otherGit = (...args) => execFileSync('git', args, { cwd: other, env, stdio: 'ignore' });
+    otherGit('config', 'user.name', 'Elsewhere');
+    otherGit('config', 'user.email', 'elsewhere@example.invalid');
+    otherGit('config', 'commit.gpgsign', 'false');
+    mkdirSync(path.dirname(path.join(other, file)), { recursive: true });
+    writeFileSync(path.join(other, file), content);
+    otherGit('add', file);
+    otherGit('commit', '--quiet', '-m', `Remote edit ${file}`);
+    otherGit('push', '--quiet', 'origin', 'main');
+  };
+  return { cwd, remote, git, pushFromElsewhere, commitWorkLog: lib.commitWorkLog };
 }
 
 test('commits only data paths while preserving unrelated staged and unstaged changes', (t) => {
@@ -106,4 +120,55 @@ test('creates the first data-only commit without consuming unrelated staged code
   assert.equal(result.committed, true);
   assert.equal(git('show', '--pretty=', '--name-only', 'HEAD'), 'logs/day.md');
   assert.equal(git('diff', '--cached', '--name-only'), 'code.txt');
+});
+
+test('pulls remote edits to other logs before pushing local changes', (t) => {
+  const { cwd, git, pushFromElsewhere, commitWorkLog } = repository(t);
+  pushFromElsewhere('logs/other.md', 'edited on remote');
+  writeFileSync(path.join(cwd, 'logs', 'day.md'), 'updated log');
+  const result = commitWorkLog();
+  assert.equal(result.committed, true);
+  assert.equal(result.pushed, true);
+  assert.equal(readFileSync(path.join(cwd, 'logs', 'other.md'), 'utf8'), 'edited on remote');
+  assert.equal(git('rev-parse', 'refs/remotes/origin/main'), git('rev-parse', 'HEAD'));
+  assert.equal(git('rev-list', '--merges', '--count', 'HEAD'), '0');
+});
+
+test('pulls remote edits when there is nothing local to commit', (t) => {
+  const { cwd, git, pushFromElsewhere, commitWorkLog } = repository(t);
+  pushFromElsewhere('logs/day.md', 'edited on remote');
+  const result = commitWorkLog();
+  assert.equal(result.committed, false);
+  assert.equal(result.pushed, true);
+  assert.equal(readFileSync(path.join(cwd, 'logs', 'day.md'), 'utf8'), 'edited on remote');
+  assert.equal(git('rev-parse', 'HEAD'), git('rev-parse', 'refs/remotes/origin/main'));
+});
+
+test('stops without pushing or changing local files when the same log conflicts', (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { cwd, remote, git, pushFromElsewhere, commitWorkLog } = repository(t);
+  pushFromElsewhere('logs/day.md', 'edited on remote');
+  const remoteHead = execFileSync('git', ['--git-dir', remote, 'rev-parse', 'main'], { encoding: 'utf8' }).trim();
+  writeFileSync(path.join(cwd, 'logs', 'day.md'), 'edited locally');
+  const result = commitWorkLog();
+  assert.equal(result.committed, true);
+  assert.equal(result.pushed, false);
+  assert.match(result.pushError, /logs\/day\.md/);
+  assert.equal(readFileSync(path.join(cwd, 'logs', 'day.md'), 'utf8'), 'edited locally');
+  assert.equal(git('log', '-1', '--format=%s'), result.message);
+  assert.equal(git('status', '--porcelain'), '');
+  assert.throws(() => git('rev-parse', '--verify', '--quiet', 'REBASE_HEAD'));
+  assert.equal(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'main'], { encoding: 'utf8' }).trim(), remoteHead);
+});
+
+test('keeps unrelated uncommitted changes when pulling remote edits', (t) => {
+  const { cwd, git, pushFromElsewhere, commitWorkLog } = repository(t);
+  pushFromElsewhere('logs/other.md', 'edited on remote');
+  writeFileSync(path.join(cwd, 'code.txt'), 'unstaged code');
+  writeFileSync(path.join(cwd, 'logs', 'day.md'), 'updated log');
+  const result = commitWorkLog();
+  assert.equal(result.pushed, true);
+  assert.equal(readFileSync(path.join(cwd, 'logs', 'other.md'), 'utf8'), 'edited on remote');
+  assert.equal(readFileSync(path.join(cwd, 'code.txt'), 'utf8'), 'unstaged code');
+  assert.equal(git('stash', 'list'), '');
 });
