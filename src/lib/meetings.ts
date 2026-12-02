@@ -7,9 +7,8 @@
  * A meeting is listed when it started on the Pacific date, has already ended,
  * isn't cancelled or all-day, has at least one other attendee, and I either
  * organized it or accepted it. This reflects calendar responses, not verified
- * attendance. For Teams meetings, the online meeting is resolved by its join
- * URL and its recordings are checked; anything that can't be confirmed is
- * reported as unknown rather than "no recording".
+ * attendance. WorkIQ's indexed meeting results supply recap links, matched
+ * by calendar occurrence ID; recording or join URLs are never substituted.
  *
  * Kept free of other app-module imports so its pure helpers can be unit
  * tested with `node --test`.
@@ -20,10 +19,7 @@ import { execFile } from "child_process";
 const TZ = "America/Los_Angeles";
 const WORKIQ_SERVER = "workiq";
 const MAX_CALENDAR_PAGES = 5;
-const MAX_RECORDING_LOOKUPS = 25;
 const GRAPH_PREFIX = /^https:\/\/graph\.microsoft\.com\/(v1\.0|beta)/;
-
-export type RecordingState = "available" | "none" | "unknown" | "not-teams";
 
 export type CalendarEvent = {
   id?: string;
@@ -48,11 +44,11 @@ export type Meeting = {
   webLink?: string;
   joinUrl?: string;
   organized: boolean;
-  recording: RecordingState;
+  recapUrl?: string;
 };
 
 export type MeetingsResult =
-  | { status: "ok"; meetings: Meeting[]; partial: boolean }
+  | { status: "ok"; meetings: Meeting[]; partial: boolean; recapWarning?: string }
   | { status: "disabled" }
   | { status: "unavailable"; reason: string };
 
@@ -97,7 +93,7 @@ function isTeamsJoinUrl(url?: string): boolean {
   }
 }
 
-/** Apply the inclusion rules and dedupe; recording state starts as unknown/not-teams. */
+/** Apply the calendar inclusion rules and dedupe. */
 export function selectMeetings(events: CalendarEvent[], date: string, now: Date): Meeting[] {
   const seen = new Set<string>();
   const out: Meeting[] = [];
@@ -126,7 +122,6 @@ export function selectMeetings(events: CalendarEvent[], date: string, now: Date)
       webLink: e.webLink,
       joinUrl,
       organized,
-      recording: isTeamsJoinUrl(joinUrl) ? "unknown" : "not-teams",
     });
   }
   return out.sort((a, b) => a.start.getTime() - b.start.getTime());
@@ -141,13 +136,6 @@ function escapeLabel(s: string): string {
   return s.replace(/[\\[\]]/g, (c) => `\\${c}`).replace(/\s+/g, " ");
 }
 
-const RECORDING_LABEL: Record<RecordingState, string> = {
-  available: " · 🎥 recording available",
-  none: " · no recording found",
-  unknown: " · recording status unknown",
-  "not-teams": "",
-};
-
 /** Render the body of the `### Meetings` section. */
 export function renderMeetingsSection(result: MeetingsResult): string {
   if (result.status === "disabled") return "_Meetings disabled._";
@@ -161,10 +149,12 @@ export function renderMeetingsSection(result: MeetingsResult): string {
     const title = escapeLabel(m.subject);
     const label = m.webLink ? `[${title}](${m.webLink})` : title;
     const role = m.organized ? " (organizer)" : "";
-    return `- ${formatTime(m.start)}–${formatTime(m.end)} — ${label}${role}${RECORDING_LABEL[m.recording]}`;
+    const recap = m.recapUrl ? ` · [recap](${m.recapUrl})` : "";
+    return `- ${formatTime(m.start)}–${formatTime(m.end)} — ${label}${role}${recap}`;
   });
   const warning = result.partial ? "\n\n_⚠️ Calendar results were incomplete — some meetings may be missing._" : "";
-  return `${lines.join("\n")}${warning}`;
+  const recapWarning = result.recapWarning ? `\n\n_⚠️ ${result.recapWarning}_` : "";
+  return `${lines.join("\n")}${warning}${recapWarning}`;
 }
 
 type FetchResult = { data?: Record<string, unknown> & { value?: unknown[] }; statusCode?: number; errorCode?: string; error?: unknown };
@@ -237,19 +227,56 @@ async function fetchEntity(mcp: McpRpc, url: string): Promise<FetchResult> {
   return result;
 }
 
-async function lookupRecording(mcp: McpRpc, joinUrl: string): Promise<RecordingState> {
-  try {
-    const escaped = joinUrl.replace(/'/g, "''");
-    const lookup = await fetchEntity(mcp, `/me/onlineMeetings?$filter=JoinWebUrl eq '${escaped}'&$select=id`);
-    const id = (lookup.data?.value?.[0] as { id?: string } | undefined)?.id;
-    if (lookup.statusCode !== 200 || !id) return "unknown";
-    const rec = await fetchEntity(mcp, `/me/onlineMeetings/${encodeURIComponent(id)}/recordings?$select=id`);
-    if (rec.statusCode !== 200 || !Array.isArray(rec.data?.value)) return "unknown";
-    return rec.data.value.length > 0 ? "available" : "none";
-  } catch (e) {
-    if (e instanceof WorkIqAuthError) throw e;
-    return "unknown";
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+async function lookupRecaps(mcp: McpRpc, meetings: Meeting[], date: string): Promise<string | undefined> {
+  const candidates = meetings.filter((m) => isTeamsJoinUrl(m.joinUrl));
+  if (candidates.length === 0) return;
+  const res = await mcp.callTool({
+    serverName: WORKIQ_SERVER,
+    toolName: "retrieve",
+    arguments: {
+      query: `Find meeting recaps for these calendar occurrences on ${date}. Return the original meetingRecapUrl, not recording or join links.`,
+      strategy: "grounding",
+      timeZone: TZ,
+      capabilities: [{ name: "Meetings", items_by_id: candidates.map((m) => ({ id: m.id, is_series: false })) }],
+    },
+  });
+  let payload: unknown = res.structuredContent;
+  if (!payload) {
+    const text = res.content?.find((c) => c.type === "text")?.text;
+    if (text && isAuthMessage(text)) throw new WorkIqAuthError(text);
+    if (text) payload = JSON.parse(text);
   }
+  if (res.isError || (isRecord(payload) && payload.isError)) {
+    const message = JSON.stringify(payload ?? res);
+    if (isAuthMessage(message)) throw new WorkIqAuthError(message);
+    throw new Error("WorkIQ recap retrieval returned an error");
+  }
+  const retrieval = isRecord(payload) ? payload["application/vnd.ms-workiq.retrieval"] : undefined;
+  if (!isRecord(retrieval) || !Array.isArray(retrieval.results)) {
+    throw new Error("WorkIQ recap retrieval returned an unsupported response");
+  }
+  if (retrieval.stoppedReason === "error" || retrieval.results.some((hit) => isRecord(hit) && (hit.isError || hit.error))) {
+    const message = JSON.stringify(retrieval);
+    if (isAuthMessage(message)) throw new WorkIqAuthError(message);
+    throw new Error("WorkIQ recap retrieval failed");
+  }
+  for (const hit of retrieval.results) {
+    if (!isRecord(hit) || hit.entityType !== "Meetings" || typeof hit.markdown !== "string") continue;
+    const meeting = candidates.find((m) => m.id === hit.resourceId);
+    if (!meeting) continue;
+    // WorkIQ renders this source field in Markdown, escaping punctuation.
+    const field = /^\s*-\s+\*\*meetingRecapUrl:\*\*\s+(\S+)\s*$/m.exec(hit.markdown)?.[1];
+    if (!field) continue;
+    const url = field.replace(/\\([\\`*_[\]{}()#+.!<>-])/g, "$1");
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || parsed.hostname !== "teams.microsoft.com" || parsed.pathname !== "/l/meetingrecap") continue;
+    meeting.recapUrl = url;
+  }
+  return retrieval.stoppedReason === "completed" ? undefined : "Recap results were incomplete — some recap links may be missing.";
 }
 
 async function collect(mcp: McpRpc, date: string): Promise<MeetingsResult> {
@@ -273,13 +300,18 @@ async function collect(mcp: McpRpc, date: string): Promise<MeetingsResult> {
   }
 
   const meetings = selectMeetings(events, date, new Date());
-  let lookups = 0;
-  for (const m of meetings) {
-    if (m.recording !== "unknown" || !m.joinUrl) continue;
-    if (lookups++ >= MAX_RECORDING_LOOKUPS) break;
-    m.recording = await lookupRecording(mcp, m.joinUrl);
+  let recapWarning: string | undefined;
+  try {
+    recapWarning = await lookupRecaps(mcp, meetings, date);
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (e instanceof WorkIqAuthError || isAuthMessage(message)) throw new WorkIqAuthError(message);
+    console.error("[meetings] Recap lookup failed:", message);
+    recapWarning = /MCP tool not found on workiq: retrieve/i.test(message)
+      ? "The installed WorkIQ server doesn't support recap retrieval — recap links couldn't be retrieved."
+      : "Recap lookup failed — recap links couldn't be retrieved from WorkIQ.";
   }
-  return { status: "ok", meetings, partial };
+  return { status: "ok", meetings, partial, recapWarning };
 }
 
 function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {

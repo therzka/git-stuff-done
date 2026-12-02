@@ -2,6 +2,12 @@
 
 All notable changes to git-stuff-done are documented here.
 
+## 2026-12-02
+
+### Changed
+
+- Daily Activity meetings now link to source-provided Teams recaps instead of showing recording statuses. Meetings without a returned recap link have no extra status text; failed or incomplete recap lookups show a warning.
+
 ## 2026-12-01
 
 ### Added

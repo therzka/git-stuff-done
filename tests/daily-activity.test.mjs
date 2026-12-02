@@ -49,7 +49,6 @@ test('renders meetings without the attendance disclaimer and retains coverage wa
       start: new Date('2026-11-25T18:00:00Z'),
       end: new Date('2026-11-25T19:00:00Z'),
       organized: false,
-      recording: 'not-teams',
     }],
   });
   assert.match(output, /Planning/);
