@@ -98,7 +98,7 @@ async function bounded<T>(promise: Promise<T>, ms = 15_000): Promise<T> {
 
 /** Collect only successful mutations from retained history visible to this SDK client. */
 export async function fetchCopilotArtifacts(date: string): Promise<ArtifactsResult> {
-  const client = new CopilotClient();
+  let client: CopilotClient | undefined;
   const artifacts = new Map<string, Artifact>();
   let partial = false;
   let readable = 0;
@@ -106,6 +106,7 @@ export async function fetchCopilotArtifacts(date: string): Promise<ArtifactsResu
   const { start, end } = pacificDayWindow(date);
   const deadline = Date.now() + 60_000;
   try {
+    client = new CopilotClient();
     const sessions = await bounded(client.listSessions());
     for (const metadata of sessions) {
       const from = metadata.startTime.getTime();
@@ -173,13 +174,15 @@ export async function fetchCopilotArtifacts(date: string): Promise<ArtifactsResu
   } catch {
     return { status: "unavailable" };
   } finally {
-    try {
-      await bounded(client.stop(), 5_000);
-    } catch {
+    if (client) {
       try {
-        await bounded(client.forceStop(), 5_000);
+        await bounded(client.stop(), 5_000);
       } catch {
-        console.warn("[copilotArtifacts] Could not stop artifact history client.");
+        try {
+          await bounded(client.forceStop(), 5_000);
+        } catch {
+          console.warn("[copilotArtifacts] Could not stop artifact history client.");
+        }
       }
     }
   }

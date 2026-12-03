@@ -115,4 +115,11 @@ test('retains confirmed artifacts and reports unreadable or missing history inst
   assert.equal(missing.status, 'unavailable');
   assert.match(unavailable.renderArtifactsSection(missing), /unavailable/i);
   assert.doesNotMatch(unavailable.renderArtifactsSection(missing), /No .*artifacts/i);
+
+  const disconnected = loadTypeScript('src/lib/copilotArtifacts.ts', {
+    '@github/copilot-sdk': {
+      CopilotClient: class { constructor() { throw new Error('SDK connection unavailable'); } },
+    },
+  });
+  assert.equal((await disconnected.fetchCopilotArtifacts(date)).status, 'unavailable');
 });

@@ -43,6 +43,7 @@ import { commitWorkLog } from "./git";
 import { applyLinkification } from "./copilot";
 import { DAILY_ACTIVITY_KEY } from "./constants";
 import { fetchMeetings, renderMeetingsSection } from "./meetings";
+import { fetchCopilotArtifacts, renderArtifactsSection } from "./copilotArtifacts";
 
 export { DAILY_ACTIVITY_KEY };
 
@@ -201,6 +202,7 @@ export type DailyActivityParts = {
   agent: AgentPR[];
   meetingsSection: string; // markdown for the body of the ### Meetings section
   mentionsSection: string; // markdown for the body of the ### Slack Mentions section
+  artifactsSection: string; // markdown for the body of the ### Artifacts section
 };
 
 /** Assemble the full Daily Activity block body (between the markers). */
@@ -218,6 +220,9 @@ export function assembleSection(date: string, parts: DailyActivityParts): string
     ...(mentions && mentions !== "_No mentions found._"
       ? ["", "### Slack Mentions", mentions]
       : []),
+    "",
+    "### Artifacts",
+    parts.artifactsSection.trim(),
   ].join("\n");
 }
 
@@ -717,17 +722,19 @@ async function generateDailyActivityImpl(date: string): Promise<string> {
   const gh = await fetchGitHubActivity(date); // throws on hard failure
   const agent = await fetchAgentActivity(date);
 
-  // Mentions and Meetings are independent sources, so they run
+  // Mentions, Meetings, and Artifacts are independent sources, so they run
   // concurrently; each degrades to its own status message on failure.
-  const [mentions, meetings] = await Promise.all([
+  const [mentions, meetings, artifacts] = await Promise.all([
     fetchMentionsSummary(date),
     fetchMeetings(date),
+    fetchCopilotArtifacts(date),
   ]);
   const parts: DailyActivityParts = {
     gh,
     agent,
     meetingsSection: renderMeetingsSection(meetings),
     mentionsSection: mentions.mentionsSection,
+    artifactsSection: renderArtifactsSection(artifacts),
   };
 
   const section = assembleSection(date, parts);

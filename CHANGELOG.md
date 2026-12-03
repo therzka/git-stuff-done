@@ -4,6 +4,10 @@ All notable changes to git-stuff-done are documented here.
 
 ## 2026-12-02
 
+### Added
+
+- **Artifacts in Daily Activity** — Noodles and Gists created or edited during the Pacific calendar day now appear with confirmed links in the work log and saved summary. Unavailable or incomplete Copilot history is noted while keeping confirmed artifacts visible.
+
 ### Changed
 
 - Daily Activity meetings now link to source-provided Teams recaps instead of showing recording statuses. Meetings without a returned recap link have no extra status text; failed or incomplete recap lookups show a warning.
