@@ -35,9 +35,9 @@ test('assembles Artifacts with links and retains incomplete-history warnings', (
   const output = assembleSection('2026-12-02', {
     ...parts,
     mentionsSection: '_No mentions found._',
-    artifactsSection: '- Noodle: [Planning](https://github.com/orgs/example/noodles/42)\n\n_Artifact history was incomplete._',
+    artifactsSection: '- Edited Noodle: [Planning](https://github.com/orgs/example/noodles/42)\n\n_Artifact history was incomplete._',
   });
-  assert.match(output, /### Artifacts\n- Noodle: \[Planning\]\(https:\/\/github.com\/orgs\/example\/noodles\/42\)/);
+  assert.match(output, /### Artifacts\n- Edited Noodle: \[Planning\]\(https:\/\/github.com\/orgs\/example\/noodles\/42\)/);
   assert.match(output, /Artifact history was incomplete/);
   assert.match(output, /### GitHub/);
   assert.match(output, /### Meetings/);
@@ -68,8 +68,8 @@ test('persists artifact links in the daily block and reuses them in the standalo
         assert.equal(date, '2026-12-02');
         collections++;
         return { status: 'ok', partial: false, artifacts: [
-          { kind: 'Noodle', title: 'Planning', url: 'https://github.com/orgs/example/noodles/42' },
-          { kind: 'Gist', title: 'Commands', url: 'https://gist.github.com/example/abc123' },
+          { kind: 'Noodle', action: 'Edited', title: 'Planning', url: 'https://github.com/orgs/example/noodles/42' },
+          { kind: 'Gist', action: 'Created', title: 'Commands', url: 'https://gist.github.com/example/abc123' },
         ] };
       },
     },
@@ -87,8 +87,8 @@ test('persists artifact links in the daily block and reuses them in the standalo
   assert.match(log, /^My original notes\./);
   assert.ok(log.includes(`<!-- daily-activity:start -->\n${section}\n<!-- daily-activity:end -->`));
   assert.match(section, /### Artifacts\n/);
-  assert.ok(section.includes('[Planning](https://github.com/orgs/example/noodles/42)'));
-  assert.ok(section.includes('[Commands](https://gist.github.com/example/abc123)'));
+  assert.ok(section.includes('Edited Noodle: [Planning](https://github.com/orgs/example/noodles/42)'));
+  assert.ok(section.includes('Created Gist: [Commands](https://gist.github.com/example/abc123)'));
   const filename = await activity.generateAndSaveDailyActivitySummary('2026-12-02');
   assert.equal(filename, '2026-12-02-daily-activity.md');
   assert.equal(summary, section);

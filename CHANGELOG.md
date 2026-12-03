@@ -6,7 +6,7 @@ All notable changes to git-stuff-done are documented here.
 
 ### Added
 
-- **Artifacts in Daily Activity** — Noodles and Gists created or edited during the Pacific calendar day now appear with confirmed links in the work log and saved summary. Unavailable or incomplete Copilot history is noted while keeping confirmed artifacts visible.
+- **Artifacts in Daily Activity** — Noodles and Gists created or edited during the Pacific calendar day now appear with confirmed links, Created/Edited labels, and title sorting in the work log and saved summary. Retained history is read without resuming sessions; unavailable or incomplete history is noted while keeping confirmed artifacts visible.
 
 ### Changed
 
