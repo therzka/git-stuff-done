@@ -36,6 +36,7 @@ import SearchModal from './SearchModal';
 import CalendarPicker from './CalendarPicker';
 import { DEMO_CONFIG } from '@/lib/demo';
 import { normalizeSlackChannel } from '@/lib/slackChannels';
+import { useVisibilityPolling } from '@/hooks/useVisibilityPolling';
 
 type PanelId = 'log' | 'todos' | 'prs' | 'issues' | 'notifs' | 'sessions' | 'scratchpad';
 type LayoutMode = 'grid' | 'column' | 'row';
@@ -415,8 +416,33 @@ export default function Dashboard() {
     await saveSlackChannelList(key, slackChannelLists[key].filter((existing) => existing !== channel));
   }
 
+  // Surface failures from background syncs (hourly and startup), such as a
+  // log that was edited both locally and on the remote.
+  const syncStatusAbortRef = useRef<AbortController | null>(null);
+  const refreshSyncStatus = useCallback(async () => {
+    if (isDemo) return;
+    syncStatusAbortRef.current?.abort();
+    const controller = new AbortController();
+    syncStatusAbortRef.current = controller;
+    try {
+      const res = await fetch('/api/commit', { signal: controller.signal });
+      if (!res.ok) return;
+      const { lastSync } = await res.json();
+      if (!lastSync) return;
+      setCommitError(lastSync.pushed ? null : lastSync.pushError || lastSync.message || 'Failed to sync with the remote.');
+    } catch {
+      // Aborted or server unreachable; the next poll retries.
+    }
+  }, [isDemo]);
+  useEffect(() => {
+    refreshSyncStatus();
+    return () => syncStatusAbortRef.current?.abort();
+  }, [refreshSyncStatus]);
+  useVisibilityPolling(refreshSyncStatus, 60_000);
+
   async function handleCommit() {
     if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
+    syncStatusAbortRef.current?.abort();
     setCommitState('committing');
     setCommitError(null);
     try {
