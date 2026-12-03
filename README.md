@@ -27,7 +27,7 @@
 - **GitHub Copilot CLI** (`copilot`) in your PATH — [installation guide](https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli)
 - **GitHub Personal Access Token** with Issues, PRs, Notifications, Actions, and Contents scopes (write access required for Copilot agent assignment)
 - **GitHub CLI** (`gh`) — optional fallback for GitHub API access
-- **WorkIQ** — optional, enables the Daily Activity Meetings section. Install the WorkIQ plugin for Copilot CLI. The first run opens a browser window to sign in to WorkIQ, which usually finishes on its own via single sign-on. Set `DAILY_ACTIVITY_MEETINGS=off` to disable meetings.
+- **WorkIQ** — optional, enables the Daily Activity Meetings section. Install the WorkIQ plugin for Copilot CLI. The first run opens a browser window to sign in to WorkIQ, which usually finishes on its own via single sign-on. Recap links require WorkIQ meeting retrieval; unavailable retrieval or incomplete results show a warning. A missing link does not mean no recap exists. Set `DAILY_ACTIVITY_MEETINGS=off` to disable meetings.
 - **gh-slack extension** — optional, enables Slack thread viewing and Daily Activity Slack mentions: `gh extension install https://github.com/rneatherway/gh-slack`, then run `eval $(gh-slack auth -t <your-slack-team>)` once to authenticate.
 
 
