@@ -18,6 +18,8 @@ export type AppConfig = {
   fontSize: string;
   dailyActivityHour: number;
   dailySummaryFileHour: number;
+  /** When false, Daily Activity only runs from the Daily activity button. */
+  dailyActivityAutoRun: boolean;
   slackChannels: string[];
   blockedSlackChannels: string[];
 };
@@ -211,6 +213,7 @@ const defaultConfig: AppConfig = {
   fontSize: '1',
   dailyActivityHour: 18,
   dailySummaryFileHour: 20,
+  dailyActivityAutoRun: true,
   slackChannels: [],
   blockedSlackChannels: [],
 };

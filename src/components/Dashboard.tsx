@@ -310,12 +310,15 @@ export default function Dashboard() {
   const [slackSettingsError, setSlackSettingsError] = useState<string | null>(null);
   const [notifsKey, setNotifsKey] = useState(0);
   const [fontScale, setFontScale] = useState(loadFontScale);
+  const [dailyActivityAutoRun, setDailyActivityAutoRun] = useState<boolean | null>(null);
+  const [dailyActivityError, setDailyActivityError] = useState<string | null>(null);
 
   const fetchConfig = useCallback(async () => {
     if (isDemo) {
       setIgnoredRepos(DEMO_CONFIG.ignoredRepos);
       setSlackChannelLists({ slackChannels: DEMO_CONFIG.slackChannels, blockedSlackChannels: DEMO_CONFIG.blockedSlackChannels });
       setSlackSettingsReady(true);
+      setDailyActivityAutoRun(true);
       return;
     }
     try {
@@ -326,6 +329,7 @@ export default function Dashboard() {
         throw new Error('Invalid Slack channel settings.');
       }
       setIgnoredRepos(data.ignoredRepos ?? []);
+      setDailyActivityAutoRun(data.dailyActivityAutoRun !== false);
       setSlackChannelLists({ slackChannels: data.slackChannels, blockedSlackChannels: data.blockedSlackChannels });
       setSlackSettingsReady(true);
       setSlackSettingsError(null);
@@ -362,6 +366,26 @@ export default function Dashboard() {
 
   async function removeIgnoredRepo(repo: string) {
     await saveIgnoredRepos(ignoredRepos.filter((r) => r !== repo));
+  }
+
+  async function saveDailyActivityAutoRun(enabled: boolean) {
+    const previous = dailyActivityAutoRun;
+    setDailyActivityAutoRun(enabled);
+    setDailyActivityError(null);
+    if (isDemo) return;
+    try {
+      const res = await fetch('/api/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dailyActivityAutoRun: enabled }),
+      });
+      if (!res.ok) throw new Error(`Unable to save the Daily Activity setting (HTTP ${res.status}).`);
+      const data = await res.json();
+      setDailyActivityAutoRun(data.dailyActivityAutoRun !== false);
+    } catch (error) {
+      setDailyActivityAutoRun(previous);
+      setDailyActivityError(error instanceof Error ? error.message : 'Unable to save the Daily Activity setting.');
+    }
   }
 
   async function saveSlackChannelList(key: SlackChannelListKey, channels: string[]): Promise<boolean> {
@@ -732,6 +756,24 @@ export default function Dashboard() {
                   </div>
                 ))}
               </div>
+            )}
+          </div>
+          <div className="mt-4 border-t border-border pt-4">
+            <h3 className="mb-1 text-sm font-semibold text-foreground">Daily Activity</h3>
+            {dailyActivityError && <p role="alert" className="mb-2 text-xs text-destructive">{dailyActivityError}</p>}
+            {dailyActivityAutoRun !== null && (
+              <label className="flex items-start gap-2 text-sm text-foreground">
+                <input
+                  type="checkbox"
+                  checked={dailyActivityAutoRun}
+                  onChange={(event) => void saveDailyActivityAutoRun(event.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-primary"
+                />
+                <span>
+                  Run automatically each evening
+                  <span className="block text-xs text-muted-foreground">When off, Daily Activity only runs when you click the Daily activity button.</span>
+                </span>
+              </label>
             )}
           </div>
           {/* Layout Reset */}

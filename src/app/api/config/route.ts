@@ -40,6 +40,10 @@ export async function PUT(request: NextRequest) {
     config[key] = channels;
   }
 
+  if (typeof body.dailyActivityAutoRun === "boolean") {
+    config.dailyActivityAutoRun = body.dailyActivityAutoRun;
+  }
+
   if (typeof body.fontSize === "string" && ["0.875", "1", "1.125", "1.25"].includes(body.fontSize)) {
     config.fontSize = body.fontSize;
   }

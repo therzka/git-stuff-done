@@ -8,8 +8,8 @@
 
 ## Features
 
-- **📝 Work Log Editor** — Hybrid markdown editor with inline rendering. Supports drag-and-drop images, `@mention` autocomplete for GitHub org members, and Slack thread previews with optional AI summarization.
-- **✨ AI Assistant** — Summarize your work logs for standups or weekly reports with built-in prompt templates plus saveable, reusable custom prompts. Also includes **Export Raw Logs** — download all work log entries for any date range as a single combined markdown file. Generate AI summaries of Slack threads with model selection and a preview/reject/steer feedback loop.
+- **📝 Work Log Editor** — Hybrid markdown editor with inline rendering. Supports drag-and-drop images that also render in committed logs on GitHub, `@mention` autocomplete for GitHub org members, and Slack thread previews with optional AI summarization.
+- **✨ AI Assistant** — Summarize your work logs for standups or weekly reports with built-in prompt templates plus saveable, reusable custom prompts. Also includes **Export Raw Logs** — download all work log entries for any date range as a single combined markdown file. Generate AI summaries of Slack threads with all models available to your Copilot account, plus a preview/reject/steer feedback loop.
 - **🔎 Search** — Search across all logs with natural language queries from the dedicated search modal.
 - **✅ TODO List** — Manual TODOs and AI-suggested action items based on your work log.
 - **🔀 My PRs** — Live feed of your open PRs with status badges and filter pills (Approved, Merging, Draft, Needs Review, Changes Requested, CI Failing, Copilot).
@@ -18,13 +18,13 @@
 - **🤖 Agent Sessions** — Browse recent Copilot Cloud Agent sessions with summaries and PR/commit links.
 - **📝 Scratchpad** — Persistent free-form markdown editor that lives across all days, with a built-in linkify action for turning bare GitHub and Slack links into richer markdown links.
 - **🚀 Auto-commit & Sync** — Hourly auto-commit of your logs, summaries, attachments, and app data without including unrelated staged code. Each sync (hourly, on server start, and with **Commit & Push**) first pulls changes made directly in the remote repository, so edits made on GitHub show up in the dashboard. Failed pushes preserve local commits and are retried hourly or with **Commit & Push**; manual commit and summary actions show push errors rather than reporting success.
-- **📊 Daily Activity** — Auto-generated end-of-day log appended to your work log: a factual list of your GitHub activity (including Copilot agent PRs), a `### Meetings` list of meetings you accepted or organized (via WorkIQ, with Teams recording availability), and a `### Slack Mentions` section when there are mentions in selected channels and DMs. Mentions include surrounding conversation and response status; warnings appear if activity couldn't be read. Runs automatically each evening and on demand via the **Daily activity** button. A standalone copy is also saved to `summaries/` later each evening.
+- **📊 Daily Activity** — Auto-generated end-of-day log appended to your work log: a factual list of your GitHub activity (including Copilot agent PRs), a `### Meetings` list of meetings you accepted or organized (via WorkIQ, with Teams recording availability), and a `### Slack Mentions` section when there are mentions in selected channels and DMs. Mentions include surrounding conversation and response status; warnings appear if activity couldn't be read. Runs automatically each evening and on demand via the **Daily activity** button. A standalone copy is also saved to `summaries/` later each evening. Turn off **Run automatically each evening** in Settings to run it only from the button.
 
 
 ## Prerequisites
 
 - **Node.js** 20+
-- **GitHub Copilot CLI** (`copilot`) in your PATH — [installation guide](https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli)
+- **GitHub Copilot CLI authentication** — sign in to the Copilot CLI once so the bundled CLI runtime can use your account — [installation guide](https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli)
 - **GitHub Personal Access Token** with Issues, PRs, Notifications, Actions, and Contents scopes (write access required for Copilot agent assignment)
 - **GitHub CLI** (`gh`) — optional fallback for GitHub API access
 - **WorkIQ** — optional, enables the Daily Activity Meetings section. Install the WorkIQ plugin for Copilot CLI. The first run opens a browser window to sign in to WorkIQ, which usually finishes on its own via single sign-on. Recap links require WorkIQ meeting retrieval; unavailable retrieval or incomplete results show a warning. A missing link does not mean no recap exists. Set `DAILY_ACTIVITY_MEETINGS=off` to disable meetings.
@@ -74,7 +74,7 @@
 | `DAILY_ACTIVITY_MODEL`    | `gpt-4.1`                         | Model used to summarize Slack activity for the daily log                |
 | `SLACK_TEAM`              | _(falls back to first `GITHUB_ORG` value)_ | Slack team name passed to `gh slack`, used to search your Slack activity for the daily log |
 
-The evening hour Daily Activity generation runs at is configurable via `dailyActivityHour` in `data/config.json` (default `18`, local Pacific time). A standalone summary file copy is saved later via `dailySummaryFileHour` (default `20`).
+The evening hour Daily Activity generation runs at is configurable via `dailyActivityHour` in `data/config.json` (default `18`, local Pacific time). A standalone summary file copy is saved later via `dailySummaryFileHour` (default `20`). To stop both automatic runs, turn off **Run automatically each evening** under **Daily Activity** in Settings (stored as `dailyActivityAutoRun` in `data/config.json`, default `true`); the **Daily activity** button keeps working.
 
 In Settings, use the Slack channel allowlist and blocklist to filter Daily Activity mentions. An empty allowlist includes all channels; the blocklist always takes precedence. Direct and group messages are always included.
 
