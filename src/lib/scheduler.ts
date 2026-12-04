@@ -42,12 +42,15 @@ async function maybeGenerateDaily(): Promise<void> {
   }
   if (attemptCount >= MAX_ATTEMPTS_PER_DAY) return;
   let hour = 18;
+  let autoRun = true;
   try {
-    hour = (await readConfig()).dailyActivityHour;
+    const config = await readConfig();
+    hour = config.dailyActivityHour;
+    autoRun = config.dailyActivityAutoRun !== false;
   } catch {
-    /* use default */
+    /* use defaults */
   }
-  if (currentHourPT() < hour) return;
+  if (!autoRun || currentHourPT() < hour) return;
 
   // Don't auto-insert a new summary if the log already has one for today —
   // e.g. a server restart would otherwise reset the in-memory guards above
@@ -90,12 +93,15 @@ async function maybeSaveDailySummaryFile(): Promise<void> {
   }
   if (saveAttemptCount >= MAX_ATTEMPTS_PER_DAY) return;
   let hour = 20;
+  let autoRun = true;
   try {
-    hour = (await readConfig()).dailySummaryFileHour;
+    const config = await readConfig();
+    hour = config.dailySummaryFileHour;
+    autoRun = config.dailyActivityAutoRun !== false;
   } catch {
-    /* use default */
+    /* use defaults */
   }
-  if (currentHourPT() < hour) return;
+  if (!autoRun || currentHourPT() < hour) return;
 
   saving = true;
   saveAttemptCount++;

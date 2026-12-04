@@ -2,6 +2,12 @@
 
 All notable changes to git-stuff-done are documented here.
 
+## 2026-12-03
+
+### Added
+
+- **Turn off automatic Daily Activity** — a new **Run automatically each evening** setting under **Daily Activity** in Settings stops the evening Daily Activity log and summary file from being created on their own. The **Daily activity** button keeps working either way. It's on by default, so nothing changes unless you turn it off.
+
 ## 2026-12-02
 
 ### Fixed
